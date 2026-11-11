@@ -106,7 +106,7 @@ Future<(Routing, List<CoverageFailure>)> collectRouting(
     final r = await runTimed(testCommand(project, [test], coveragePath: out, custom: custom), workers.dirs[lane], null);
     done++;
     if (r.exitCode != 0) {
-      failures.add(CoverageFailure(test, r.tail));
+      failures.add(CoverageFailure(test, r.failed.isEmpty ? r.tail : r.failed.join('\n')));
       log?.call('  [$done/${missing.length}] FAILED $test');
       return;
     }

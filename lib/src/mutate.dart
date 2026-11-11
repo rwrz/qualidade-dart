@@ -73,7 +73,7 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
     out('Baseline failed: these tests fail on the code as written, so no mutant can be judged by them:');
     for (final f in failures) {
       out('  ${f.test}');
-      if (o.verbose) out(f.tail);
+      out(f.tail);
     }
     return 2;
   }

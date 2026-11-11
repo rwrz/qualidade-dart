@@ -7,7 +7,10 @@ class RunResult {
   final Duration elapsed;
   final String tail;
 
-  RunResult(this.exitCode, this.elapsed, this.tail);
+  /// The `[E]` lines of a `dart test`/`flutter test` run: the tests that failed.
+  final List<String> failed;
+
+  RunResult(this.exitCode, this.elapsed, this.tail, this.failed);
 
   bool get timedOut => exitCode == null;
 }
@@ -21,7 +24,9 @@ Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout) asyn
   final process = await Process.start(cmd.first, cmd.sublist(1), workingDirectory: dir);
   _live.add(process.pid);
   final out = <String>[];
+  final failed = <String>[];
   void keep(String line) {
+    if (line.contains('[E]') && failed.length < 20) failed.add(line);
     out.add(line);
     if (out.length > 60) out.removeAt(0);
   }
@@ -42,7 +47,7 @@ Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout) asyn
   await a.cancel();
   await b.cancel();
   _live.remove(process.pid);
-  return RunResult(code, watch.elapsed, out.join('\n'));
+  return RunResult(code, watch.elapsed, out.join('\n'), failed);
 }
 
 Future<void> killTree(int pid) async {

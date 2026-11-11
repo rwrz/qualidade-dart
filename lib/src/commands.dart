@@ -68,7 +68,9 @@ Future<int> runCrap(CrapOptions o, {void Function(String) out = print}) async {
       if (File(path).existsSync()) File(path).deleteSync();
       out('Coverage: running ${tests.length} tests that reach ${files.length} files');
       final r = await runTimed(testCommand(project, tests, coveragePath: path, custom: o.testCommand), project.root, null);
-      if (r.exitCode != 0) out('Tests failed (exit ${r.exitCode}); coverage is what ran.\n${r.tail}');
+      if (r.exitCode != 0) {
+        out('Tests failed (exit ${r.exitCode}); coverage is what ran:\n${r.failed.isEmpty ? r.tail : r.failed.join('\n')}');
+      }
       cov = Lcov.load(path) ?? Lcov({});
     }
   }
