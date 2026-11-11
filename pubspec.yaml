@@ -1,0 +1,15 @@
+name: qualidade_dart
+description: CRAP, mutation and structural duplication for Dart and Flutter, after Uncle Bob's crap4go, mutate4go and dry4go.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  analyzer: ^14.4.0
+  crypto: ^3.0.6
+  path: ^1.9.0
+
+dev_dependencies:
+  test: ^1.26.0
