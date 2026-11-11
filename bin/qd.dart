@@ -25,8 +25,6 @@ qd mutate   mutation testing, one file at a time (mutate4go/mutator)
   --tests a_test.dart,…  candidate tests instead of every test that imports the file
   --no-compile-check     run mutants that do not compile instead of resolving them first
   --test-command CMD     replaces flutter/dart test; {tests} expands
-  --bundle               run a mutant's tests as one entry (one compile; not for
-                         goldens, whose paths are relative to the test file)
   --verbose              print the test output of killed mutants
   Exit 0 all killed, 2 baseline failed, 3 a mutant survived.
 
@@ -119,8 +117,6 @@ MutateOptions _mutate(List<String> a) {
         o.testCommand = _value(a, ++i, '--test-command');
       case '--verbose':
         o.verbose = true;
-      case '--bundle':
-        o.bundle = true;
       default:
         if (a[i].startsWith('--')) throw FormatException('unknown option: ${a[i]}');
         o.files.add(a[i]);

@@ -6,7 +6,6 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'bundle.dart';
 import 'compile_check.dart';
 import 'edn.dart';
 import 'journal.dart';
@@ -30,7 +29,6 @@ class MutateOptions {
   List<String>? tests;
   int warning = 50;
   bool verbose = false;
-  bool bundle = false;
 }
 
 /// Outcome of one site: `killed`, `nocompile` and `timeout` all count as
@@ -143,13 +141,8 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
           final target = File(p.join(workers.dirs[lane], rel));
           target.writeAsStringSync(mutated);
           final budget = math.max(o.minTimeoutMs, (routing.durationOf(covering) * o.timeoutFactor).round());
-          var run = covering;
-          if (o.bundle && covering.length > 1 && o.testCommand == null) {
-            File(p.join(workers.dirs[lane], bundlePath)).writeAsStringSync(bundleSource(covering, flutter: project.isFlutter));
-            run = [bundlePath];
-          }
           final r = await runTimed(
-              testCommand(project, run, failFast: true, custom: o.testCommand), workers.dirs[lane], Duration(milliseconds: budget));
+              testCommand(project, covering, failFast: true, custom: o.testCommand), workers.dirs[lane], Duration(milliseconds: budget));
           target.writeAsStringSync(source);
           status = r.timedOut ? 'timeout' : (r.exitCode == 0 ? 'survived' : 'killed');
           if (o.verbose && status != 'survived') out(r.tail);
