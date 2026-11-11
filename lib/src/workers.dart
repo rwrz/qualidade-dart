@@ -80,6 +80,9 @@ class CoverageFailure {
   CoverageFailure(this.test, this.tail);
 }
 
+/// A coverage run longer than this is treated as stuck.
+Duration coverageTimeout = const Duration(minutes: 8);
+
 /// Per-test LCOV, cached under the hash of everything the test reaches.
 /// Each test is run alone so a line knows which tests execute it.
 Future<(Routing, List<CoverageFailure>)> collectRouting(
@@ -103,14 +106,21 @@ Future<(Routing, List<CoverageFailure>)> collectRouting(
   var done = 0;
   await pool(missing, workers.dirs.length, (test, lane) async {
     final out = '${key(test)}.lcov';
-    final r = await runTimed(testCommand(project, [test], coveragePath: out, custom: custom), workers.dirs[lane], null);
+    final cmd = testCommand(project, [test], coveragePath: out, custom: custom);
+    var r = await runTimed(cmd, workers.dirs[lane], coverageTimeout);
+    // A flutter test start once sat idle for minutes holding the native-asset
+    // hook locks, then passed in 25s on its own; one retry covers that.
+    if (r.timedOut) {
+      log?.call('  timed out after ${coverageTimeout.inSeconds}s, retrying $test');
+      r = await runTimed(cmd, workers.dirs[lane], coverageTimeout);
+    }
     done++;
-    if (r.exitCode != 0) {
-      failures.add(CoverageFailure(test, r.failed.isEmpty ? r.tail : r.failed.join('\n')));
+    if (r.exitCode != 0 || !File(out).existsSync()) {
+      final why = r.timedOut ? 'timed out twice' : (r.failed.isEmpty ? r.tail : r.failed.join('\n'));
+      failures.add(CoverageFailure(test, why));
       log?.call('  [$done/${missing.length}] FAILED $test');
       return;
     }
-    if (!File(out).existsSync()) File(out).writeAsStringSync('');
     File('${key(test)}.json').writeAsStringSync(jsonEncode({'test': test, 'ms': r.elapsed.inMilliseconds}));
     log?.call('  [$done/${missing.length}] ${(r.elapsed.inMilliseconds / 1000).toStringAsFixed(1)}s $test');
   });
