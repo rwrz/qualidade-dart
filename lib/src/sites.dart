@@ -21,9 +21,10 @@ class Site {
   final int line;
   final Unit? unit;
 
-  /// Lines to try when [line] itself carries no coverage record: the
-  /// statements that hold the site, innermost first.
-  final List<int> anchorLines;
+  /// Where to look when [line] itself carries no coverage record, innermost
+  /// first: the statements that hold the site (their line record), and the
+  /// branch bodies that hold it (their branch-entry record).
+  final List<Anchor> anchorLines;
 
   Site({
     required this.file,
@@ -50,6 +51,20 @@ class Site {
     final base = unit?.start ?? 0;
     return jsonEncode([file, namespace, formId, start - base, end - base, original, replacement]);
   }
+}
+
+/// A line to consult for coverage: a statement's line record, or (for a
+/// branch body) whether the VM saw the branch entered.
+class Anchor {
+  final int line;
+  final bool branch;
+  const Anchor(this.line, this.branch);
+
+  @override
+  bool operator ==(Object other) => other is Anchor && other.line == line && other.branch == branch;
+
+  @override
+  int get hashCode => Object.hash(line, branch);
 }
 
 String _short(String s) {
@@ -110,17 +125,41 @@ class _SiteVisitor extends RecursiveAstVisitor<void> {
   void _token(AstNode at, Token t, String replacement, String category) =>
       _add(at, t.offset, t.end, replacement, category);
 
-  List<int> _anchors(AstNode node) {
-    final out = <int>[];
-    for (AstNode? n = node.parent; n != null; n = n.parent) {
-      if (n is Statement || n is CollectionElement && n is! Expression || n is Declaration || n is ConstructorInitializer) {
-        final l = parsed.lineOf(n is AnnotatedNode ? n.firstTokenAfterCommentAndMetadata.offset : n.offset);
-        if (!out.contains(l)) out.add(l);
+  List<Anchor> _anchors(AstNode node) {
+    final out = <Anchor>[];
+    void add(int offset, bool branch) {
+      final a = Anchor(parsed.lineOf(offset), branch);
+      if (!out.contains(a)) out.add(a);
+    }
+
+    for (AstNode n = node; n.parent != null; n = n.parent!) {
+      if (!identical(n, node) &&
+          (n is Statement && n is! Block || n is CollectionElement && n is! Expression || n is Declaration || n is ConstructorInitializer)) {
+        add(n is AnnotatedNode ? n.firstTokenAfterCommentAndMetadata.offset : n.offset, false);
       }
-      if (n is FunctionBody && n.parent?.parent is CompilationUnit) break;
+      final parent = n.parent!;
+      if (parent is SwitchMember && n is Statement) {
+        add(parent.offset, true);
+      } else if (n is FunctionBody || _isBranchBody(n, parent)) {
+        add(n.offset, true);
+      }
+      if (n is FunctionBody && parent.parent is CompilationUnit) break;
     }
     return out;
   }
+
+  static bool _isBranchBody(AstNode n, AstNode p) => switch (p) {
+        IfStatement() => identical(n, p.thenStatement) || identical(n, p.elseStatement),
+        IfElement() => identical(n, p.thenElement) || identical(n, p.elseElement),
+        ForStatement() => identical(n, p.body),
+        ForElement() => identical(n, p.body),
+        WhileStatement() => identical(n, p.body),
+        DoStatement() => identical(n, p.body),
+        CatchClause() => identical(n, p.body),
+        ConditionalExpression() => identical(n, p.thenExpression) || identical(n, p.elseExpression),
+        SwitchExpressionCase() => identical(n, p.expression),
+        _ => false,
+      };
 
   @override
   void visitAnnotation(Annotation node) {}

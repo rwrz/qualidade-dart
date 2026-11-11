@@ -86,6 +86,38 @@ int f(int a) {
       expect(routing.testsFor(one), ['test/t_test.dart']);
     });
 
+    test('a site in a branch the VM gives no line record takes the branch entry', () {
+      // Dart's VM records no line for `return 30;` or `off = 1;`; with
+      // --branch-coverage it records whether each block was entered.
+      const src = '''
+int f(int w, bool a, bool b) {
+  var off = 0;
+  if (a) {
+    if (b) {
+      off = 0;
+    }
+    off = 1;
+  }
+  if (w > 10) {
+    return w * 3;
+  }
+  return off;
+}
+''';
+      final ss = discoverSites(parseFile(src, 'lib/a.dart'));
+      final routing = Routing({
+        't_test.dart': (
+          Lcov.parse('SF:lib/a.dart\nDA:1,1\nDA:3,1\nDA:4,1\nDA:9,1\nDA:10,0\n'
+              'BRDA:1,0,0,1\nBRDA:3,0,0,1\nBRDA:4,0,0,0\nBRDA:9,0,0,0\nend_of_record\n'),
+          10
+        ),
+      });
+      Site at(int line, String original) => ss.firstWhere((s) => s.line == line && s.original == original);
+      expect(routing.testsFor(at(5, '0')), isEmpty);
+      expect(routing.testsFor(at(7, '1')), ['t_test.dart']);
+      expect(routing.testsFor(at(10, '*')), isEmpty);
+    });
+
     test('a site no test reaches is uncovered', () {
       final routing = Routing({
         'test/t_test.dart': (Lcov.parse('SF:lib/a.dart\nDA:2,0\nDA:4,0\nend_of_record\n'), 10),

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs the kernel snapshot, rebuilding it when a source is newer. A kernel
+# snapshot runs on the SDK's own VM, so the analyzer finds that SDK; an AOT
+# binary would not.
+here=$(cd "$(dirname "$0")" && pwd)
+dill="$here/build/qd.dill"
+if [ ! -f "$dill" ] || [ -n "$(find "$here/bin" "$here/lib" "$here/pubspec.lock" -newer "$dill" -print -quit)" ]; then
+  mkdir -p "$here/build"
+  (cd "$here" && dart compile kernel bin/qd.dart -o "$dill" >/dev/null) || exit 1
+fi
+exec dart "$dill" "$@"

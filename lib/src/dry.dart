@@ -53,22 +53,23 @@ class Duplicate {
 }
 
 /// The units crapper scores, each reduced to dryer's fingerprint set.
-/// [dropCalleeNames] is dry4go's choice: the called name normalizes away too.
+/// [dry4go] is dry4go's normalization: the called name normalizes away
+/// too, and only subtrees (not bare atoms) are fingerprints.
 List<DryEntry> dryEntries(
   String source,
   String file, {
   int minLines = 4,
   int minNodes = 20,
-  bool dropCalleeNames = false,
+  bool dry4go = false,
 }) {
   final parsed = parseFile(source, file);
   final out = <DryEntry>[];
   for (final u in parsed.units) {
-    final tree = _Normalizer(dropCalleeNames).norm(u.node);
+    final tree = _Normalizer(dry4go).norm(u.node);
     if (tree == null) continue;
     final nodes = _count(tree);
     if (u.endLine - u.startLine + 1 < minLines || nodes < minNodes) continue;
-    out.add(DryEntry(file, '${_typeOf(u)}${u.name}', u.startLine, u.endLine, nodes, _fingerprints(tree)));
+    out.add(DryEntry(file, '${_typeOf(u)}${u.name}', u.startLine, u.endLine, nodes, _fingerprints(tree, atoms: !dry4go)));
   }
   return out;
 }
@@ -162,22 +163,22 @@ int _count(Object node) {
 }
 
 /// dry4clj's fingerprint set: the printed form of every subtree and atom.
-Set<String> _fingerprints(Object tree) {
+Set<String> _fingerprints(Object tree, {bool atoms = true}) {
   final out = <String>{};
-  _print(tree, out);
+  _print(tree, out, atoms);
   return out;
 }
 
-String _print(Object node, Set<String> out) {
+String _print(Object node, Set<String> out, bool atoms) {
   final String text;
   if (node is _K) {
     text = ':${node.name}';
   } else if (node is String) {
     text = '"${node.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
   } else {
-    text = '[${(node as List).map((c) => _print(c as Object, out)).join(' ')}]';
+    text = '[${(node as List).map((c) => _print(c as Object, out, atoms)).join(' ')}]';
   }
-  out.add(text);
+  if (atoms || node is List) out.add(text);
   return text;
 }
 

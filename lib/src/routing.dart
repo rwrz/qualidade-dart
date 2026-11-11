@@ -9,8 +9,9 @@ class Routing {
   Routing(this.byTest);
 
   /// Tests that hit the site's line, cheapest first. A line with no record
-  /// (the second line of a long expression) takes the line of the innermost
-  /// statement holding it that has one, as mutator does with `anchor_line`.
+  /// (Dart's VM gives none to `return 30;` or a store to a local) takes the
+  /// innermost holder that has one: a statement's line, as mutator does with
+  /// `anchor_line`, or a branch body's entry when the run had branch coverage.
   List<String> testsFor(Site site) {
     final hit = <String>[];
     for (final entry in byTest.entries) {
@@ -19,7 +20,7 @@ class Routing {
       int? hits = file.hits(site.line);
       if (hits == null) {
         for (final anchor in site.anchorLines) {
-          hits = file.hits(anchor);
+          hits = anchor.branch ? file.branchTaken(anchor.line) : file.hits(anchor.line);
           if (hits != null) break;
         }
       }

@@ -9,6 +9,12 @@ class FileCoverage {
 
   /// Hits on [line], or null when the VM reported nothing coverable there.
   int? hits(int line) => lines[line];
+
+  /// Times the block entered on [line] ran, or null with no branch record.
+  int? branchTaken(int line) {
+    final b = branches[line];
+    return b == null ? null : b.$1;
+  }
 }
 
 /// An LCOV report: `DA` line hits, and `BRDA` branches when the run had

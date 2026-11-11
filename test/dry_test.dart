@@ -1,11 +1,11 @@
 import 'package:qualidade_dart/src/dry.dart';
 import 'package:test/test.dart';
 
-List<DryEntry> entries(String source, {bool dropCallees = false}) =>
-    dryEntries(source, 'lib/a.dart', minLines: 1, minNodes: 1, dropCalleeNames: dropCallees);
+List<DryEntry> entries(String source, {bool dry4go = false}) =>
+    dryEntries(source, 'lib/a.dart', minLines: 1, minNodes: 1, dry4go: dry4go);
 
-double score(String source, {bool dropCallees = false}) {
-  final e = entries(source, dropCallees: dropCallees);
+double score(String source, {bool dry4go = false}) {
+  final e = entries(source, dry4go: dry4go);
   expect(e, hasLength(2));
   return jaccard(e[0].fingerprints, e[1].fingerprints);
 }
@@ -72,7 +72,27 @@ int beta(List<int> xs) {
   final ys = where(xs, odd);
   return ys.length;
 }
-''', dropCallees: true), 1.0);
+''', dry4go: true), 1.0);
+    });
+
+    test('dry4go mode fingerprints subtrees only, so one changed leaf weighs more', () {
+      const src = '''
+int alpha(List<int> xs) {
+  var n = 0;
+  for (final x in xs) {
+    if (x > 0) n = n + 1;
+  }
+  return n;
+}
+int beta(List<int> xs) {
+  var n = 0;
+  for (final x in xs) {
+    if (x > 0) n = n + x;
+  }
+  return n;
+}
+''';
+      expect(score(src, dry4go: true), lessThan(score(src)));
     });
 
     test('a constructor call keeps the type it builds', () {
