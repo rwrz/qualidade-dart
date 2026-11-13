@@ -1,6 +1,10 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'dart:async';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:qualidade_dart/src/workers.dart';
 import 'package:test/test.dart';
 
@@ -88,7 +92,7 @@ void main() {
       final (code, _) = await pkg.mutate(line: 2);
       expect(code, 2);
       expect(pkg.output, contains('working copy'));
-      expect(pkg.output, contains('test/a_test.dart: reads the vectors next to the package'));
+      expect(pkg.lines, contains('  test/a_test.dart: reads the vectors next to the package'));
       expect(pkg.attempts('fails'), 0);
     });
 
@@ -104,5 +108,29 @@ void main() {
       expect(pkg.attempts('fails'), 0);
       expect(pkg.alive(), isEmpty);
     });
+  });
+
+  test('qd sent SIGTERM takes with it the runs it started, which are not in its process group', () async {
+    pkg = FakePackage.create();
+    final qd = await Process.start(Platform.resolvedExecutable, [
+      p.absolute('bin/qd.dart'),
+      'mutate',
+      p.join(pkg.root, 'lib/a.dart'),
+      '--lines',
+      '3',
+      '--max-workers',
+      '1',
+      '--no-compile-check',
+      '--test-command',
+      '${pkg.script} --cov={coverage}',
+    ]);
+    unawaited(qd.stdout.drain<void>());
+    unawaited(qd.stderr.drain<void>());
+    while (pkg.started.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    qd.kill(ProcessSignal.sigterm);
+    expect(await qd.exitCode, 143);
+    expect(pkg.alive(), isEmpty);
   });
 }

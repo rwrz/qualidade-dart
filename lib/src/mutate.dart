@@ -92,11 +92,6 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
 
   var anySurvivor = false;
   var anyWithout = false;
-  final interrupt = ProcessSignal.sigint.watch().listen((_) async {
-    out('\nInterrupted: the journal keeps what finished; run the same command to resume.');
-    await killAll();
-    exit(130);
-  });
   try {
     for (final rel in rels) {
       final file = parsed[rel]!;
@@ -179,7 +174,6 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
       if (outcomes.any((x) => x.status == 'noresult')) anyWithout = true;
     }
   } finally {
-    await interrupt.cancel();
     await check?.dispose();
   }
   return anySurvivor ? 3 : (anyWithout ? 4 : 0);

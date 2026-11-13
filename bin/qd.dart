@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:qualidade_dart/src/commands.dart';
 import 'package:qualidade_dart/src/mutate.dart';
+import 'package:qualidade_dart/src/proc.dart';
 import 'package:qualidade_dart/src/sites.dart';
 
 const usage = '''
@@ -49,6 +50,19 @@ Future<void> main(List<String> argv) async {
   }
   final cmd = argv.first;
   final args = argv.sublist(1);
+  // Each test run is a process group of its own, out of reach of a signal
+  // sent to qd's group (a ^C, a closed terminal): qd passes it on and goes.
+  for (final (signal, code) in const [
+    (ProcessSignal.sigint, 130),
+    (ProcessSignal.sigterm, 143),
+    (ProcessSignal.sighup, 129),
+  ]) {
+    signal.watch().listen((_) async {
+      if (cmd == 'mutate') stderr.writeln('\nInterrupted: the journal keeps what finished; run the same command to resume.');
+      await killAll();
+      exit(code);
+    });
+  }
   try {
     final code = switch (cmd) {
       'crap' => await runCrap(_crap(args)),

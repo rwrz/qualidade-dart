@@ -134,9 +134,12 @@ class FakePackage {
     return f.existsSync() ? f.readAsLinesSync().where((l) => l == name).length : 0;
   }
 
+  /// The pids the fake started and wrote down, alive or not.
+  List<int> get started => File(p.join(log, 'pids')).readAsLinesSync().map(int.tryParse).whereType<int>().toList();
+
   /// The pids the fake left behind it that are still alive.
   List<int> alive() {
-    final pids = File(p.join(log, 'pids')).readAsLinesSync().map(int.tryParse).whereType<int>();
+    final pids = started;
     return [
       for (final pid in pids)
         if (Process.runSync('ps', ['-o', 'stat=', '-p', '$pid']).stdout.toString().trim() case final s
