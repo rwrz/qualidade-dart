@@ -15,15 +15,18 @@ void main() {
   tearDown(() => pkg.dispose());
 
   group('a mutant is judged by what the test runner says', () {
-    test('a run whose tests pass survives, one whose test fails is killed by it', () async {
+    test('a run whose tests pass survives, one whose test fails is killed by it, '
+        'and --verbose names the test that killed it', () async {
       pkg = FakePackage.create();
-      final (passes, _) = await pkg.mutate(line: 1);
+      final (passes, _) = await pkg.mutate(line: 1, verbose: true);
       expect(passes, 3);
       expect(pkg.output, contains('Survived: 1'));
+      expect(pkg.lines, isNot(contains('  test/a_test.dart: a test')));
       pkg.lines.clear();
-      final (fails, _) = await pkg.mutate(line: 2);
+      final (fails, _) = await pkg.mutate(line: 2, verbose: true);
       expect(fails, 0);
       expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
+      expect(pkg.lines.where((l) => l == '  test/a_test.dart: a test'), hasLength(1));
     });
 
     test('a test still running at the time limit is a timeout, which kills, and is not run again', () async {
@@ -46,8 +49,17 @@ void main() {
       expect(pkg.output, contains('Killed: 0 '));
       expect(pkg.output, contains('No result: 1'));
       expect(pkg.output, contains('lib/a.dart:3  stall'));
+      expect(pkg.lines, contains('  lib/a.dart:3 `true` -> `false`: no test ran in 2s; again in a new copy'));
       expect(code, 4);
       expect(pkg.attempts('stall'), 2);
+    });
+
+    test('the snapshot uml-viewer reads has a mutant with no result neither killed nor survived', () async {
+      pkg = FakePackage.create();
+      await pkg.mutate(only: {2, 3});
+      final outcomes = RegExp(r':outcomes \{([^}]*)\}').firstMatch(pkg.edn)!.group(1)!;
+      expect(':killed'.allMatches(outcomes), hasLength(1));
+      expect(outcomes, isNot(contains(':survived')));
     });
 
     test('stuck the first time: the run in a new copy gives the verdict', () async {
@@ -63,6 +75,7 @@ void main() {
       final (code, _) = await pkg.mutate(line: 4);
       expect(pkg.output, contains('Survived: 0'));
       expect(pkg.output, contains('No result: 1'));
+      expect(pkg.lines, contains('  lib/a.dart:4 `true` -> `false`: the run exited 0 with no verdict; again in a new copy'));
       expect(code, 4);
     });
 
@@ -86,14 +99,35 @@ void main() {
       expect(took, lessThan(const Duration(seconds: 12)));
     });
 
+    test('a mutant slower than the baseline, but within factor × the baseline, is judged, not cut', () async {
+      pkg = FakePackage.create(baselineSeconds: 0.5);
+      final (code, _) = await pkg.mutate(line: 8);
+      expect(code, 3);
+      expect(pkg.output, contains('Survived: 1'));
+      final said = RegExp(r'^Baseline: 1 test file passed together in (\d+\.\d)s in a working copy; '
+              r'a mutant may take (\d+)s$')
+          .firstMatch(pkg.lines.firstWhere((l) => l.startsWith('Baseline')))!;
+      final base = double.parse(said.group(1)!);
+      expect(base, inInclusiveRange(0.5, 2.0));
+      expect(int.parse(said.group(2)!), closeTo(base * 10, 1));
+    });
+
     test('a test that fails in the working copy, as one reading a file next to the package does, '
         'stops the run before any mutant and is named', () async {
       pkg = FakePackage.create(readsOutside: true);
       final (code, _) = await pkg.mutate(line: 2);
       expect(code, 2);
       expect(pkg.output, contains('working copy'));
-      expect(pkg.lines, contains('  test/a_test.dart: reads the vectors next to the package'));
+      expect(pkg.lines.last, '  test/a_test.dart: reads the vectors next to the package');
       expect(pkg.attempts('fails'), 0);
+    });
+
+    test('a test whose coverage run fails stops the run, with the line that says which test failed', () async {
+      pkg = FakePackage.create(failsAlone: true);
+      final (code, _) = await pkg.mutate(line: 2);
+      expect(code, 2);
+      expect(pkg.output, contains('working copy'));
+      expect(pkg.lines, containsAllInOrder(['  test/a_test.dart', '00:01 +0 -1: fails when run alone [E]']));
     });
 
     test('a baseline with no verdict twice stops the run', () async {

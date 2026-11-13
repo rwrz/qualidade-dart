@@ -32,7 +32,4 @@ class Routing {
     });
     return hit;
   }
-
-  /// Every test's coverage merged, for a crap report over the same runs.
-  bool covers(String file, int line) => byTest.values.any((v) => (v.$1.fileFor(file)?.hits(line) ?? 0) > 0);
 }

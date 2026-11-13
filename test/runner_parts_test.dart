@@ -7,6 +7,7 @@ import 'package:qualidade_dart/src/project.dart';
 import 'package:qualidade_dart/src/routing.dart';
 import 'package:qualidade_dart/src/sites.dart';
 import 'package:qualidade_dart/src/units.dart';
+import 'package:qualidade_dart/src/workers.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -52,6 +53,18 @@ void main() {
       expect(afterEdit, isNot(before));
       File(p.join(root.path, 'lib/d.dart')).writeAsStringSync('// unrelated\n');
       expect(Project.at(root.path).closureHash('test/a_test.dart'), afterEdit);
+    });
+
+    test('what flutter test is asked: a coverage run in its own words, a mutant run in JSON, failing fast', () {
+      final project = Project.at(root.path);
+      expect(testCommand(project, ['test/a_test.dart'], coveragePath: 'c.lcov'), [
+        'flutter', 'test', '--no-pub', '--coverage', '--coverage-path=c.lcov', '--branch-coverage', 'test/a_test.dart', //
+      ]);
+      expect(testCommand(project, ['test/a_test.dart', 'test/d_test.dart'], failFast: true, json: true), [
+        'flutter', 'test', '--no-pub', '--fail-fast', '--reporter', 'json', 'test/a_test.dart', 'test/d_test.dart', //
+      ]);
+      expect(testCommand(project, ['t_test.dart'], json: true, custom: 'run {tests} --after'),
+          ['/bin/sh', '-c', 'run --reporter json t_test.dart --after']);
     });
   });
 

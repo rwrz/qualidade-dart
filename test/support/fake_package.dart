@@ -14,29 +14,40 @@ bool term() => true;
 bool crash() => true;
 bool hang() => true;
 bool once() => true;
+bool slow() => true;
 ''';
 
-/// Stands in for `flutter test --reporter json`. It acts as the mutant in the
-/// copy would make a real run act: `stall` sits loading forever with a child
-/// and an orphan, as `flutter test` did holding the native-asset locks;
-/// `term` is sent SIGTERM, to which `flutter test` answers exit 0; `crash`
-/// loses its `flutter_tester`; `hang` is a test that never ends; `once` is
-/// stuck only the first time, and fails in a fresh copy. A test file that
-/// reads `../outside.txt` fails where that file is missing; one that says
-/// `stuck` sits loading whatever the copy holds.
+/// Stands in for `flutter test`. It acts as the mutant in the copy would
+/// make a real run act: `stall` sits loading forever with a child and an
+/// orphan, as `flutter test` did holding the native-asset locks; `term` is
+/// sent SIGTERM, to which `flutter test` answers exit 0; `crash` loses its
+/// `flutter_tester`; `hang` is a test that never ends; `once` is stuck only
+/// the first time, and fails in a fresh copy; `slow` passes after 3 s. A
+/// test file that reads `../outside.txt` fails where that file is missing;
+/// one that says `stuck` sits loading whatever the copy holds; one that says
+/// `alone` fails its coverage run. As `flutter test` does, it says what a
+/// test did in JSON only when asked for `--reporter json`.
 const _fakeScript = r'''#!/bin/sh
 log="$QD_FAKE_LOG"
 cov=""
+json=""
 for a in "$@"; do case "$a" in --cov=*) cov="${a#--cov=}" ;; esac; done
+case " $* " in *" --reporter json "*) json=1 ;; esac
 if [ -n "$cov" ]; then
   sleep "$(cat "$log/coverage-seconds")"
-  printf 'SF:lib/a.dart\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nend_of_record\n' > "$cov"
+  if grep -q 'alone' test/a_test.dart; then
+    if [ -n "$json" ]; then echo '{"success":false,"type":"done"}'; else echo '00:01 +0 -1: fails when run alone [E]'; fi
+    exit 1
+  fi
+  printf 'SF:lib/a.dart\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nend_of_record\n' > "$cov"
   echo '00:01 +1: All tests passed!'
   exit 0
 fi
+if [ -z "$json" ]; then echo '00:01 +1: All tests passed!'; exit 0; fi
 has() { grep -q "$1() => false" lib/a.dart; }
 say() { printf '%s\n' "$1"; }
-for n in passes fails stall term crash hang once; do if has $n; then echo $n >> "$log/attempts"; fi; done
+for n in passes fails stall term crash hang once slow; do if has $n; then echo $n >> "$log/attempts"; fi; done
+grep -q '() => false' lib/a.dart || sleep "$(cat "$log/baseline-seconds")"
 stuck() { (sleep 120 & echo $! >> "$log/pids"); sleep 120 & echo $! >> "$log/pids"; wait; }
 real() {
   say '{"testID":1,"result":"success","hidden":true,"type":"testDone"}'
@@ -70,6 +81,7 @@ if has term; then trap 'exit 0' TERM; kill -TERM $$; sleep 5; exit 0; fi
 if has hang; then real 'a test'; sleep 120 & echo $! >> "$log/pids"; wait; fi
 if has crash; then fail 'a test' 'Shell subprocess crashed with SIGTERM (-15).'; fi
 if has fails; then fail 'a test' 'Expected: true'; fi
+if has slow; then sleep 3; fi
 pass
 ''';
 
@@ -84,13 +96,20 @@ class FakePackage {
 
   FakePackage._(this.home, this.root, this.log, this.script);
 
-  static FakePackage create({double coverageSeconds = 0, bool readsOutside = false, bool stuck = false}) {
+  static FakePackage create({
+    double coverageSeconds = 0,
+    double baselineSeconds = 0,
+    bool readsOutside = false,
+    bool stuck = false,
+    bool failsAlone = false,
+  }) {
     final home = Directory.systemTemp.createTempSync('qd_fake');
     final root = p.join(home.path, 'pkg');
     final log = p.join(home.path, 'log');
     final script = p.join(home.path, 'fake-test');
     Directory(log).createSync(recursive: true);
     File(p.join(log, 'coverage-seconds')).writeAsStringSync('$coverageSeconds');
+    File(p.join(log, 'baseline-seconds')).writeAsStringSync('$baselineSeconds');
     File(p.join(log, 'pids')).writeAsStringSync('');
     void write(String rel, String text) {
       final f = File(p.join(root, rel));
@@ -105,6 +124,7 @@ class FakePackage {
         "import 'package:fake/a.dart';\n"
             "${readsOutside ? "// reads File('../outside.txt')\n" : ''}"
             "${stuck ? '// stuck\n' : ''}"
+            "${failsAlone ? '// fails alone\n' : ''}"
             'void main() {}\n');
     File(p.join(home.path, 'outside.txt')).writeAsStringSync('vectors\n');
     File(script).writeAsStringSync(_fakeScript.replaceFirst(r'log="$QD_FAKE_LOG"', 'log="$log"'));
@@ -112,14 +132,14 @@ class FakePackage {
     return FakePackage._(home, root, log, script);
   }
 
-  /// `qd mutate lib/a.dart --lines N --max-workers 1`, run as the CLI runs it.
-  Future<(int, Duration)> mutate({required int line, double timeoutFactor = 10}) async {
+  /// `qd mutate lib/a.dart --lines … --max-workers 1`, run as the CLI runs it.
+  Future<(int, Duration)> mutate({int? line, Set<int>? only, bool verbose = false}) async {
     final o = MutateOptions()
       ..files = [p.join(root, 'lib/a.dart')]
-      ..lines = {line}
+      ..lines = only ?? {line!}
       ..workers = 1
-      ..timeoutFactor = timeoutFactor
       ..compileCheck = false
+      ..verbose = verbose
       ..testCommand = '$script --cov={coverage}';
     final watch = Stopwatch()..start();
     final code = await runMutate(o, out: lines.add);
@@ -127,6 +147,9 @@ class FakePackage {
   }
 
   String get output => lines.join('\n');
+
+  /// The `.metrics/mutate/*.edn` qd wrote: the one namespace of lib/a.dart.
+  String get edn => Directory(p.join(root, '.metrics', 'mutate')).listSync().whereType<File>().single.readAsStringSync();
 
   /// How many times the fake ran with the mutant [name] in the copy.
   int attempts(String name) {

@@ -44,13 +44,14 @@ class TestProgress {
         final id = test['id'] as int;
         _names[id] = '${_suites[test['suiteID']] ?? '?'}: ${test['name']}';
         // Loading a suite is a test in no group: no test of it runs yet.
-        if ((test['groupIDs'] as List?)?.isNotEmpty ?? false) _running.add(id);
+        if ((test['groupIDs'] as List).isNotEmpty) _running.add(id);
       case 'error':
         if (_crash.hasMatch('${event['error']}')) crashed = true;
       case 'testDone':
         final id = event['testID'] as int;
         _running.remove(id);
-        if (event['result'] != 'success' && event['hidden'] != true) failed.add(_names[id] ?? 'test $id');
+        // A hidden test is a suite's load that did not fail.
+        if (event['result'] != 'success') failed.add(_names[id] ?? 'test $id');
       case 'done':
         success = event['success'] as bool?;
     }

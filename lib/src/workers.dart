@@ -22,8 +22,8 @@ class Workers {
   static String homeFor(String root) => p.join(Directory.systemTemp.path, 'qualidade-dart-work',
       sha1.convert(utf8.encode(p.normalize(p.absolute(root)))).toString().substring(0, 12));
 
-  static Future<Workers> prepare(Project project, int count, {String? base}) async {
-    final home = base ?? homeFor(project.root);
+  static Future<Workers> prepare(Project project, int count) async {
+    final home = homeFor(project.root);
     final dirs = [for (var i = 1; i <= count; i++) p.join(home, 'w$i')];
     await Future.wait(dirs.map((d) => _copy(project, d)));
     return Workers(dirs);
