@@ -15,52 +15,65 @@ class RunResult {
   bool get timedOut => exitCode == null;
 }
 
+/// Process groups of the runs still going, for an interrupt to kill.
 final _live = <int>{};
 
-/// Runs [cmd] and kills its whole process tree when [timeout] passes:
-/// `flutter test` leaves a `flutter_tester` child that a plain kill misses.
+/// The shell starts the command as a job (`set -m`), in a process group of
+/// its own, and says which. `flutter test` starts `frontend_server` and
+/// `flutter_tester`; one whose parent dies goes to launchd, out of reach of
+/// a walk down from the parent's pid, but it keeps the group.
+const _asGroup = r'set -m; "$@" & echo "qd-group $!" >&2; wait $!';
+final _groupLine = RegExp(r'^qd-group (\d+)$');
+
+/// Runs [cmd] and kills its whole process group when [timeout] passes, and
+/// again when it ends, so nothing it started outlives it.
 Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout) async {
   final watch = Stopwatch()..start();
-  final process = await Process.start(cmd.first, cmd.sublist(1), workingDirectory: dir);
-  _live.add(process.pid);
+  final process = await Process.start('/bin/sh', ['-c', _asGroup, 'sh', ...cmd], workingDirectory: dir);
+  int? group;
   final out = <String>[];
   final failed = <String>[];
   void keep(String line) {
+    final g = _groupLine.firstMatch(line);
+    if (g != null && group == null) {
+      group = int.parse(g.group(1)!);
+      _live.add(group!);
+      return;
+    }
     if (line.contains('[E]') && failed.length < 20) failed.add(line);
     out.add(line);
     if (out.length > 60) out.removeAt(0);
   }
 
-  final a = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(keep);
-  final b = process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen(keep);
-  int? code;
-  if (timeout == null) {
-    code = await process.exitCode;
-  } else {
-    code = await process.exitCode.timeout(timeout, onTimeout: () async {
-      await killTree(process.pid);
-      await process.exitCode;
-      return -999999;
-    });
-    if (code == -999999) code = null;
-  }
+  final read = [Completer<void>(), Completer<void>()];
+  final a = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(keep, onDone: read[0].complete);
+  final b = process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen(keep, onDone: read[1].complete);
+  var gaveUp = false;
+  final code = await (timeout == null
+      ? process.exitCode
+      : process.exitCode.timeout(timeout, onTimeout: () {
+          gaveUp = true;
+          if (group == null) process.kill(ProcessSignal.sigkill);
+          _kill(group);
+          return process.exitCode;
+        }));
+  _kill(group);
+  _live.remove(group);
+  // The exit can come before the last lines are read; a pipe some process
+  // outside the group still holds must not keep the run open.
+  await Future.wait([for (final r in read) r.future]).timeout(const Duration(seconds: 10), onTimeout: () => const []);
   await a.cancel();
   await b.cancel();
-  _live.remove(process.pid);
-  return RunResult(code, watch.elapsed, out.join('\n'), failed);
+  return RunResult(gaveUp ? null : code, watch.elapsed, out.join('\n'), failed);
 }
 
-Future<void> killTree(int pid) async {
-  final children = await Process.run('pgrep', ['-P', '$pid']);
-  for (final line in (children.stdout as String).split('\n')) {
-    final child = int.tryParse(line.trim());
-    if (child != null) await killTree(child);
-  }
-  Process.killPid(pid, ProcessSignal.sigkill);
+/// A negative pid names the process group.
+void _kill(int? group) {
+  if (group != null) Process.killPid(-group, ProcessSignal.sigkill);
 }
 
 Future<void> killAll() async {
-  for (final pid in [..._live]) {
-    await killTree(pid);
+  for (final g in [..._live]) {
+    _kill(g);
   }
 }
