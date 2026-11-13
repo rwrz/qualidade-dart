@@ -38,6 +38,17 @@ void main() {
     expect(left.where(_alive), isEmpty);
   });
 
+  test('a run keeps its last 60 lines, and its first 20 lines that a failing test marks [E]', () async {
+    final r = await runTimed([
+      '/bin/sh',
+      '-c',
+      r'echo "one [E]"; echo two; i=1; while [ $i -le 70 ]; do echo "line $i"; i=$((i+1)); done; '
+          r'i=1; while [ $i -le 25 ]; do echo "x$i [E]"; i=$((i+1)); done'
+    ], dir.path, const Duration(seconds: 30));
+    expect(r.failed, ['one [E]', for (var i = 1; i <= 19; i++) 'x$i [E]']);
+    expect(r.tail.split('\n'), [for (var i = 36; i <= 70; i++) 'line $i', for (var i = 1; i <= 25; i++) 'x$i [E]']);
+  });
+
   test('a run that ends takes with it what it left to launchd', () async {
     final r = await runTimed(['/bin/sh', '-c', orphan], dir.path, const Duration(seconds: 30));
     expect(r.exitCode, 0);

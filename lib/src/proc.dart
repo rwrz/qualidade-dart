@@ -21,8 +21,10 @@ final _live = <int>{};
 /// The shell starts the command as a job (`set -m`), in a process group of
 /// its own, and says which. `flutter test` starts `frontend_server` and
 /// `flutter_tester`; one whose parent dies goes to launchd, out of reach of
-/// a walk down from the parent's pid, but it keeps the group.
-const _asGroup = r'set -m; "$@" & echo "qd-group $!" >&2; wait $!';
+/// a walk down from the parent's pid, but it keeps the group. The command
+/// writes its errors on fd 3; the shell's own job notices ("Done", "Killed")
+/// go nowhere.
+const _asGroup = r'exec 3>&2 2>/dev/null; set -m; "$@" 2>&3 3>&- & echo "qd-group $!" >&3; wait $!';
 final _groupLine = RegExp(r'^qd-group (\d+)$');
 
 /// Runs [cmd] and kills its whole process group when [timeout] passes, and
@@ -55,7 +57,6 @@ Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout,
       ? process.exitCode
       : process.exitCode.timeout(timeout, onTimeout: () {
           gaveUp = true;
-          if (group == null) process.kill(ProcessSignal.sigkill);
           _kill(group);
           return process.exitCode;
         }));
