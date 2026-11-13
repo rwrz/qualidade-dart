@@ -62,15 +62,23 @@ How a run goes:
    statement's line. No test → `uncovered`, not run.
 4. The mutant is resolved in memory first; one that does not compile is
    `nocompile` and counts as killed (mutator counts it so) without a test run.
-5. Otherwise it runs in a worker copy with timeout `max(2s, factor × the
-   tests' baseline)` (`--timeout-factor`, default 10). Fail → killed,
-   timeout → killed, pass → survived. The tree you run it in is never edited.
+5. Otherwise it runs in a worker copy with `--reporter json` and timeout
+   `max(2s, factor × the tests' baseline)` (`--timeout-factor`, default 10).
+   The runner's verdict decides: a test fails → killed, all pass →
+   survived, a test still running at the limit → timeout, which kills.
+   A run with no verdict (stuck before any test ran; or killed from outside:
+   `flutter test` exits 0 on SIGTERM, and a dead `flutter_tester` is no
+   test failing) runs once more in a new copy, then is `noresult`: neither
+   killed nor survived. Each run is a process group of its own, killed whole
+   when it ends or is given up. The tree you run it in is never edited.
 6. Each result is appended to `.qualidade/mutate/<file>.jsonl`. Interrupted,
    the same command resumes. A new run is mutator's differential run: killed
-   mutants of unchanged functions stay killed, survivors and changed
-   functions run again (`--mutate-all` to rerun everything).
+   mutants of unchanged functions stay killed; survivors, mutants with no
+   result and changed functions run again (`--mutate-all` to rerun
+   everything).
 
-Exit 0 all killed, 2 baseline failed, 3 a mutant survived.
+Exit 0 all killed, 2 baseline failed, 3 a mutant survived, 4 a mutant gave
+no result and none survived.
 
 ## dry
 

@@ -80,13 +80,17 @@ class Journal {
   }
 }
 
+/// What kills a mutant: a test that fails, not compiling, or a test still
+/// running at the time limit (mutator counts a hang as killed).
+const killedStatuses = {'killed', 'nocompile', 'timeout'};
+
 /// mutator's differential rule: a killed mutant stays killed while its unit's
-/// text is unchanged; survivors and changed units run again. A resumed run
-/// also keeps the survivors it already found.
+/// text is unchanged; survivors, mutants with no result and changed units run
+/// again. A resumed run also keeps what it already found.
 bool shouldRun(JournalRecord? prior, String unitHash,
     {required String currentRun, required bool resumed, required bool mutateAll}) {
   if (mutateAll && !(resumed && prior?.run == currentRun)) return true;
   if (prior == null || prior.hash != unitHash) return true;
   if (resumed && prior.run == currentRun) return false;
-  return prior.status == 'survived';
+  return !killedStatuses.contains(prior.status);
 }

@@ -13,6 +13,7 @@ import 'proc.dart';
 import 'project.dart';
 import 'sites.dart';
 import 'units.dart';
+import 'verdict.dart';
 import 'workers.dart';
 
 class MutateOptions {
@@ -33,7 +34,8 @@ class MutateOptions {
 
 /// Outcome of one site: `killed`, `nocompile` and `timeout` all count as
 /// killed (mutator: a failing or hanging run kills); `survived`;
-/// `uncovered` (no test executes the line, so it is not run).
+/// `noresult` (twice no verdict: a stuck run, or one killed from outside),
+/// neither; `uncovered` (no test executes the line, so it is not run).
 class Outcome {
   final Site site;
   final String status;
@@ -42,7 +44,7 @@ class Outcome {
   final int ms;
   Outcome(this.site, this.status, {this.carried = false, this.tests = const [], this.ms = 0});
 
-  bool get killed => status == 'killed' || status == 'nocompile' || status == 'timeout';
+  bool get killed => killedStatuses.contains(status);
 }
 
 String _unitHash(Site s, String source) =>
@@ -93,6 +95,7 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
   }
 
   var anySurvivor = false;
+  var anyWithout = false;
   final interrupt = ProcessSignal.sigint.watch().listen((_) async {
     out('\nInterrupted: the journal keeps what finished; run the same command to resume.');
     await killAll();
@@ -139,13 +142,18 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
           status = 'nocompile';
         } else {
           final target = File(p.join(workers.dirs[lane], rel));
-          target.writeAsStringSync(mutated);
           final budget = math.max(o.minTimeoutMs, (routing.durationOf(covering) * o.timeoutFactor).round());
-          final r = await runTimed(
-              testCommand(project, covering, failFast: true, custom: o.testCommand), workers.dirs[lane], Duration(milliseconds: budget));
-          target.writeAsStringSync(source);
-          status = r.timedOut ? 'timeout' : (r.exitCode == 0 ? 'survived' : 'killed');
-          if (o.verbose && status != 'survived') out(r.tail);
+          final TestProgress progress;
+          (status, progress) = await _judged(
+              project,
+              workers,
+              lane,
+              testCommand(project, covering, failFast: true, json: true, custom: o.testCommand),
+              Duration(milliseconds: budget),
+              write: () => target.writeAsStringSync(mutated),
+              restore: () => target.writeAsStringSync(source),
+              say: (why) => out('  $rel:${site.line} ${site.description}: $why'));
+          if (o.verbose && status == 'killed') out(progress.failed.map((f) => '  $f').join('\n'));
         }
         final ms = watch.elapsedMilliseconds;
         journal.record(JournalRecord(id: site.id, status: status, hash: _unitHash(site, source), run: journal.run, ms: ms, tests: covering));
@@ -160,12 +168,32 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
       out(formatMutationReport(rel, outcomes, source));
       writeMutationEdn(root, rel, file, outcomes);
       if (outcomes.any((x) => x.status == 'survived')) anySurvivor = true;
+      if (outcomes.any((x) => x.status == 'noresult')) anyWithout = true;
     }
   } finally {
     await interrupt.cancel();
     await check?.dispose();
   }
-  return anySurvivor ? 3 : 0;
+  return anySurvivor ? 3 : (anyWithout ? 4 : 0);
+}
+
+/// A run's verdict. A run that gives none (stuck before any test ran, or
+/// killed from outside) is run once more in a new copy of the package
+/// before it is reported as no result.
+Future<(String, TestProgress)> _judged(Project project, Workers workers, int lane, List<String> cmd, Duration budget,
+    {required void Function() write, required void Function() restore, required void Function(String) say}) async {
+  for (var attempt = 1;; attempt++) {
+    write();
+    final progress = TestProgress(workers.dirs[lane]);
+    final r = await runTimed(cmd, workers.dirs[lane], budget, onLine: progress.add);
+    restore();
+    final status = judge(r, progress);
+    if (status != 'noresult' || attempt == 2) return (status, progress);
+    say(r.timedOut
+        ? 'no test ran in ${budget.inSeconds}s; again in a new copy'
+        : 'the run exited ${r.exitCode} with no verdict; again in a new copy');
+    await workers.renew(project, lane);
+  }
 }
 
 String _owner(Site s) {
@@ -194,30 +222,32 @@ String formatScan(String rel, List<Site> sites, int warning) {
 
 String formatMutationReport(String rel, List<Outcome> outcomes, String source) {
   final lines = const LineSplitter().convert(source);
+  int count(Iterable<Outcome> of, String status) => of.where((o) => o.status == status).length;
   final killed = outcomes.where((o) => o.killed).toList();
   final survived = outcomes.where((o) => o.status == 'survived').toList();
+  final noResult = outcomes.where((o) => o.status == 'noresult').toList();
   final uncovered = outcomes.where((o) => o.status == 'uncovered').toList();
   final b = StringBuffer()
     ..writeln()
     ..writeln('Mutation Report  $rel')
     ..writeln('===============')
-    ..writeln('Killed: ${killed.length} (does not compile: ${killed.where((o) => o.status == 'nocompile').length}, '
-        'timeout: ${killed.where((o) => o.status == 'timeout').length})')
+    ..writeln('Killed: ${killed.length} (by a test: ${count(killed, 'killed')}, '
+        'does not compile: ${count(killed, 'nocompile')}, timeout: ${count(killed, 'timeout')})')
     ..writeln('Survived: ${survived.length}')
+    ..writeln('No result: ${noResult.length}')
     ..writeln('Uncovered: ${uncovered.length}');
   final judged = killed.length + survived.length;
   if (judged > 0) b.writeln('Score killed/(killed+survived): ${(100 * killed.length / judged).toStringAsFixed(1)}%');
   b
     ..writeln()
     ..writeln('${'operator'.padRight(12)} ${'sites'.padLeft(5)} ${'killed'.padLeft(6)} ${'nocomp'.padLeft(6)} '
-        '${'survived'.padLeft(8)} ${'uncov'.padLeft(5)}');
+        '${'survived'.padLeft(8)} ${'noresult'.padLeft(8)} ${'uncov'.padLeft(5)}');
   final cats = outcomes.map((o) => o.site.category).toSet().toList()..sort();
   for (final c in cats) {
     final of = outcomes.where((o) => o.site.category == c);
     b.writeln('${c.padRight(12)} ${'${of.length}'.padLeft(5)} ${'${of.where((o) => o.killed).length}'.padLeft(6)} '
-        '${'${of.where((o) => o.status == 'nocompile').length}'.padLeft(6)} '
-        '${'${of.where((o) => o.status == 'survived').length}'.padLeft(8)} '
-        '${'${of.where((o) => o.status == 'uncovered').length}'.padLeft(5)}');
+        '${'${count(of, 'nocompile')}'.padLeft(6)} ${'${count(of, 'survived')}'.padLeft(8)} '
+        '${'${count(of, 'noresult')}'.padLeft(8)} ${'${count(of, 'uncovered')}'.padLeft(5)}');
   }
   void list(String title, List<Outcome> items) {
     if (items.isEmpty) return;
@@ -232,6 +262,7 @@ String formatMutationReport(String rel, List<Outcome> outcomes, String source) {
   }
 
   list('Survivors (a test passes with this change):', survived);
+  list('No result (twice no verdict: stuck before any test ran, or killed from outside; run them again):', noResult);
   list('Uncovered (no test runs this line):', uncovered);
   return b.toString().trimRight();
 }
@@ -254,7 +285,7 @@ void writeMutationEdn(String root, String rel, ParsedFile file, List<Outcome> ou
           ':killed ${mine.where((o) => o.killed).length} :survived ${mine.where((o) => o.status == 'survived').length} '
           ':uncovered ${mine.where((o) => o.status == 'uncovered').length} :sites ${mine.length}}');
       for (final o in mine) {
-        if (o.status == 'uncovered') continue;
+        if (o.status == 'uncovered' || o.status == 'noresult') continue;
         results.add('${ednString(o.site.id)} ${o.killed ? ':killed' : ':survived'}');
       }
     }

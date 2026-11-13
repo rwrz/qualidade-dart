@@ -24,9 +24,11 @@ qd mutate   mutation testing, one file at a time (mutate4go/mutator)
   --mutate-all           rerun killed mutants of unchanged functions too
   --tests a_test.dart,…  candidate tests instead of every test that imports the file
   --no-compile-check     run mutants that do not compile instead of resolving them first
-  --test-command CMD     replaces flutter/dart test; {tests} expands
-  --verbose              print the test output of killed mutants
-  Exit 0 all killed, 2 baseline failed, 3 a mutant survived.
+  --test-command CMD     replaces flutter/dart test; {tests} expands, and a
+                         mutant's run puts --reporter json before the tests
+  --verbose              print the failing tests of killed mutants
+  Exit 0 all killed, 2 baseline failed, 3 a mutant survived,
+  4 a mutant gave no result (twice no verdict) and none survived.
 
 qd dry      structural duplicates (dryer: Jaccard of fingerprints)
   --threshold N          default 0.82

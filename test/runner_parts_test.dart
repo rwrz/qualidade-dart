@@ -133,6 +133,8 @@ int f(int w, bool a, bool b) {
       expect(shouldRun(record('killed', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isFalse);
       expect(shouldRun(record('nocompile', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isFalse);
       expect(shouldRun(record('survived', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isTrue);
+      expect(shouldRun(record('timeout', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isFalse);
+      expect(shouldRun(record('noresult', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isTrue);
       expect(shouldRun(record('killed', 'old', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: false), isTrue);
       expect(shouldRun(null, 'h', currentRun: 'r2', resumed: false, mutateAll: false), isTrue);
       expect(shouldRun(record('killed', 'h', 'r1'), 'h', currentRun: 'r2', resumed: false, mutateAll: true), isTrue);

@@ -18,27 +18,38 @@ class Workers {
 
   static int defaultCount() => math.max(1, math.min(4, Platform.numberOfProcessors ~/ 2));
 
+  /// Where the copies of the package at [root] live.
+  static String homeFor(String root) => p.join(Directory.systemTemp.path, 'qualidade-dart-work',
+      sha1.convert(utf8.encode(p.normalize(p.absolute(root)))).toString().substring(0, 12));
+
   static Future<Workers> prepare(Project project, int count, {String? base}) async {
-    final home = base ??
-        p.join(Directory.systemTemp.path, 'qualidade-dart-work',
-            sha1.convert(utf8.encode(project.root)).toString().substring(0, 12));
+    final home = base ?? homeFor(project.root);
     final dirs = [for (var i = 1; i <= count; i++) p.join(home, 'w$i')];
-    await Future.wait(dirs.map((d) async {
-      Directory(d).createSync(recursive: true);
-      final r = await Process.run('rsync', [
-        '-a',
-        '--delete',
-        '--exclude=/.qualidade',
-        '--exclude=/.metrics',
-        '--exclude=/build',
-        '--exclude=/coverage',
-        '--exclude=/.git',
-        '${project.root}/',
-        '$d/',
-      ]);
-      if (r.exitCode != 0) throw StateError('rsync into $d failed: ${r.stderr}');
-    }));
+    await Future.wait(dirs.map((d) => _copy(project, d)));
     return Workers(dirs);
+  }
+
+  static Future<void> _copy(Project project, String dir) async {
+    Directory(dir).createSync(recursive: true);
+    final r = await Process.run('rsync', [
+      '-a',
+      '--delete',
+      '--exclude=/.qualidade',
+      '--exclude=/.metrics',
+      '--exclude=/build',
+      '--exclude=/coverage',
+      '--exclude=/.git',
+      '${project.root}/',
+      '$dir/',
+    ]);
+    if (r.exitCode != 0) throw StateError('rsync into $dir failed: ${r.stderr}');
+  }
+
+  /// A new copy for [lane]: what a stuck run left in the old one (its kernel
+  /// cache under `build/`, its `.dart_tool`) goes with it.
+  Future<void> renew(Project project, int lane) async {
+    Directory(dirs[lane]).deleteSync(recursive: true);
+    await _copy(project, dirs[lane]);
   }
 }
 
@@ -55,11 +66,15 @@ Future<void> pool<T>(List<T> items, int lanes, Future<void> Function(T item, int
   await Future.wait([for (var i = 0; i < math.min(lanes, items.length); i++) lane(i)]);
 }
 
+/// [json] asks for the runner's JSON reporter, the only place it says
+/// whether it reached a verdict; with [custom], `--reporter json` goes right
+/// before the tests.
 List<String> testCommand(Project project, List<String> tests,
-    {String? coveragePath, bool failFast = false, String? custom}) {
+    {String? coveragePath, bool failFast = false, bool json = false, String? custom}) {
   if (custom != null) {
     var cmd = custom.replaceAll('{coverage}', coveragePath ?? '');
-    cmd = cmd.contains('{tests}') ? cmd.replaceAll('{tests}', tests.join(' ')) : '$cmd ${tests.join(' ')}';
+    final args = [if (json) '--reporter json', ...tests].join(' ');
+    cmd = cmd.contains('{tests}') ? cmd.replaceAll('{tests}', args) : '$cmd $args';
     return ['/bin/sh', '-c', cmd];
   }
   return [
@@ -70,6 +85,7 @@ List<String> testCommand(Project project, List<String> tests,
     // whether its block ran.
     if (coveragePath != null) '--branch-coverage',
     if (failFast) '--fail-fast',
+    if (json) ...['--reporter', 'json'],
     ...tests,
   ];
 }

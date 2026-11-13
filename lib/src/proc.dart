@@ -27,7 +27,8 @@ final _groupLine = RegExp(r'^qd-group (\d+)$');
 
 /// Runs [cmd] and kills its whole process group when [timeout] passes, and
 /// again when it ends, so nothing it started outlives it.
-Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout) async {
+Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout,
+    {void Function(String line)? onLine}) async {
   final watch = Stopwatch()..start();
   final process = await Process.start('/bin/sh', ['-c', _asGroup, 'sh', ...cmd], workingDirectory: dir);
   int? group;
@@ -40,6 +41,7 @@ Future<RunResult> runTimed(List<String> cmd, String dir, Duration? timeout) asyn
       _live.add(group!);
       return;
     }
+    onLine?.call(line);
     if (line.contains('[E]') && failed.length < 20) failed.add(line);
     out.add(line);
     if (out.length > 60) out.removeAt(0);
