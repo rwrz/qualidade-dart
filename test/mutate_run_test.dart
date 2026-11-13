@@ -1,6 +1,7 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'package:qualidade_dart/src/workers.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_package.dart';
@@ -67,6 +68,41 @@ void main() {
       expect(pkg.output, contains('Killed: 0 '));
       expect(pkg.output, contains('No result: 1'));
       expect(code, 4);
+    });
+  });
+
+  group('the baseline: the tests of the run, together, on the code as written, in a working copy', () {
+    test('a mutant may take factor × the baseline, not factor × the coverage runs of its tests', () async {
+      pkg = FakePackage.create(coverageSeconds: 3);
+      final (code, took) = await pkg.mutate(line: 6);
+      expect(code, 0);
+      expect(pkg.output, contains('Killed: 1 (by a test: 0, does not compile: 0, timeout: 1)'));
+      // 10 × 3 s of coverage would give the hanging test 30 s; the tests
+      // take well under a second together, so the 2 s floor holds.
+      expect(took, lessThan(const Duration(seconds: 12)));
+    });
+
+    test('a test that fails in the working copy, as one reading a file next to the package does, '
+        'stops the run before any mutant and is named', () async {
+      pkg = FakePackage.create(readsOutside: true);
+      final (code, _) = await pkg.mutate(line: 2);
+      expect(code, 2);
+      expect(pkg.output, contains('working copy'));
+      expect(pkg.output, contains('test/a_test.dart: reads the vectors next to the package'));
+      expect(pkg.attempts('fails'), 0);
+    });
+
+    test('a baseline with no verdict twice stops the run', () async {
+      final was = coverageTimeout;
+      coverageTimeout = const Duration(seconds: 2);
+      addTearDown(() => coverageTimeout = was);
+      pkg = FakePackage.create(stuck: true);
+      final (code, _) = await pkg.mutate(line: 2);
+      expect(code, 2);
+      expect(pkg.output, contains('Baseline gave no verdict'));
+      expect(pkg.attempts('baseline'), 2);
+      expect(pkg.attempts('fails'), 0);
+      expect(pkg.alive(), isEmpty);
     });
   });
 }

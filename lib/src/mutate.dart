@@ -72,11 +72,7 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
   final workers = await Workers.prepare(project, o.workers);
   final (routing, failures) = await collectRouting(project, tests, workers, custom: o.testCommand, log: out);
   if (failures.isNotEmpty) {
-    out('Baseline failed: these tests fail on the code as written, so no mutant can be judged by them:');
-    for (final f in failures) {
-      out('  ${f.test}');
-      out(f.tail);
-    }
+    _failedInCopy(out, project, [for (final f in failures) (f.test, f.tail)]);
     return 2;
   }
 
@@ -132,6 +128,19 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
           '  to run now: ${toRun.length}  workers: ${workers.dirs.length}');
       if (sites[rel]!.length > o.warning) out('Warning: ${sites[rel]!.length} mutation sites exceeds threshold ${o.warning}.');
 
+      var budget = Duration.zero;
+      if (toRun.isNotEmpty) {
+        final used = {for (final (_, covering) in toRun) ...covering}.toList()..sort();
+        final base = await _baseline(project, workers, used, o.testCommand, out);
+        if (base == null) {
+          journal.finish();
+          return 2;
+        }
+        budget = Duration(milliseconds: math.max(o.minTimeoutMs, (base.inMilliseconds * o.timeoutFactor).round()));
+        out('Baseline: ${used.length} test file${used.length == 1 ? '' : 's'} passed together in '
+            '${(base.inMilliseconds / 1000).toStringAsFixed(1)}s in a working copy; a mutant may take ${budget.inSeconds}s');
+      }
+
       var n = 0;
       await pool(toRun, workers.dirs.length, (job, lane) async {
         final (site, covering) = job;
@@ -142,14 +151,13 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
           status = 'nocompile';
         } else {
           final target = File(p.join(workers.dirs[lane], rel));
-          final budget = math.max(o.minTimeoutMs, (routing.durationOf(covering) * o.timeoutFactor).round());
           final TestProgress progress;
-          (status, progress) = await _judged(
+          (status, progress, _) = await _judged(
               project,
               workers,
               lane,
               testCommand(project, covering, failFast: true, json: true, custom: o.testCommand),
-              Duration(milliseconds: budget),
+              budget,
               write: () => target.writeAsStringSync(mutated),
               restore: () => target.writeAsStringSync(source),
               say: (why) => out('  $rel:${site.line} ${site.description}: $why'));
@@ -180,19 +188,49 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
 /// A run's verdict. A run that gives none (stuck before any test ran, or
 /// killed from outside) is run once more in a new copy of the package
 /// before it is reported as no result.
-Future<(String, TestProgress)> _judged(Project project, Workers workers, int lane, List<String> cmd, Duration budget,
-    {required void Function() write, required void Function() restore, required void Function(String) say}) async {
+Future<(String, TestProgress, RunResult)> _judged(
+    Project project, Workers workers, int lane, List<String> cmd, Duration budget,
+    {void Function()? write, void Function()? restore, required void Function(String) say}) async {
   for (var attempt = 1;; attempt++) {
-    write();
+    write?.call();
     final progress = TestProgress(workers.dirs[lane]);
     final r = await runTimed(cmd, workers.dirs[lane], budget, onLine: progress.add);
-    restore();
+    restore?.call();
     final status = judge(r, progress);
-    if (status != 'noresult' || attempt == 2) return (status, progress);
+    if (status != 'noresult' || attempt == 2) return (status, progress, r);
     say(r.timedOut
         ? 'no test ran in ${budget.inSeconds}s; again in a new copy'
         : 'the run exited ${r.exitCode} with no verdict; again in a new copy');
     await workers.renew(project, lane);
+  }
+}
+
+/// The tests a file's mutants will use, run together on the code as written
+/// in a working copy, as a mutant's run goes: how long they take is what a
+/// mutant is measured against. Null, said why, when they give no pass.
+Future<Duration?> _baseline(
+    Project project, Workers workers, List<String> tests, String? custom, void Function(String) out) async {
+  final (status, progress, r) = await _judged(
+      project, workers, 0, testCommand(project, tests, json: true, custom: custom), coverageTimeout,
+      say: (why) => out('  baseline: $why'));
+  if (status == 'survived') return r.elapsed;
+  if (status == 'killed') {
+    _failedInCopy(out, project, [for (final f in progress.failed) (f, '')]);
+  } else {
+    out('Baseline gave no verdict within ${coverageTimeout.inSeconds}s: a run stuck before any test ran, '
+        'one killed from outside, or a test that never ends.');
+  }
+  return null;
+}
+
+/// Tests run in qd's working copies, which hold the package alone.
+void _failedInCopy(void Function(String) out, Project project, List<(String, String)> failures) {
+  out("Baseline failed in qd's working copy, which holds ${project.root} alone: these tests fail there on the "
+      'code as written, so no mutant can be judged by them. A test that reads a file outside the package '
+      'fails only there; leave it out with --tests.');
+  for (final (test, detail) in failures) {
+    out('  $test');
+    if (detail.isNotEmpty) out(detail);
   }
 }
 

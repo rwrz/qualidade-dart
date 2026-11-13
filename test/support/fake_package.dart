@@ -22,7 +22,8 @@ bool once() => true;
 /// `term` is sent SIGTERM, to which `flutter test` answers exit 0; `crash`
 /// loses its `flutter_tester`; `hang` is a test that never ends; `once` is
 /// stuck only the first time, and fails in a fresh copy. A test file that
-/// reads `../outside.txt` fails where that file is missing.
+/// reads `../outside.txt` fails where that file is missing; one that says
+/// `stuck` sits loading whatever the copy holds.
 const _fakeScript = r'''#!/bin/sh
 log="$QD_FAKE_LOG"
 cov=""
@@ -60,6 +61,7 @@ say '{"test":{"id":1,"name":"loading test/a_test.dart","suiteID":0,"groupIDs":[]
 if grep -q 'outside.txt' test/a_test.dart && [ ! -e ../outside.txt ]; then
   fail 'reads the vectors next to the package' 'PathNotFoundException: ../outside.txt'
 fi
+if grep -q 'stuck' test/a_test.dart; then echo baseline >> "$log/attempts"; stuck; fi
 if has stall; then stuck; fi
 if has once && [ ! -e "$log/once" ]; then touch "$log/once" .stale; stuck; fi
 if has once && [ -e .stale ]; then pass; fi
@@ -82,7 +84,7 @@ class FakePackage {
 
   FakePackage._(this.home, this.root, this.log, this.script);
 
-  static FakePackage create({double coverageSeconds = 0, bool readsOutside = false}) {
+  static FakePackage create({double coverageSeconds = 0, bool readsOutside = false, bool stuck = false}) {
     final home = Directory.systemTemp.createTempSync('qd_fake');
     final root = p.join(home.path, 'pkg');
     final log = p.join(home.path, 'log');
@@ -102,6 +104,7 @@ class FakePackage {
         'test/a_test.dart',
         "import 'package:fake/a.dart';\n"
             "${readsOutside ? "// reads File('../outside.txt')\n" : ''}"
+            "${stuck ? '// stuck\n' : ''}"
             'void main() {}\n');
     File(p.join(home.path, 'outside.txt')).writeAsStringSync('vectors\n');
     File(script).writeAsStringSync(_fakeScript.replaceFirst(r'log="$QD_FAKE_LOG"', 'log="$log"'));

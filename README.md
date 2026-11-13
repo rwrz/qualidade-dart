@@ -62,8 +62,13 @@ How a run goes:
    statement's line. No test → `uncovered`, not run.
 4. The mutant is resolved in memory first; one that does not compile is
    `nocompile` and counts as killed (mutator counts it so) without a test run.
-5. Otherwise it runs in a worker copy with `--reporter json` and timeout
-   `max(2s, factor × the tests' baseline)` (`--timeout-factor`, default 10).
+5. Before the first mutant of a file, the baseline: the tests its mutants
+   will use run together on the code as written, in a worker copy, as a
+   mutant's run goes. A test that fails there stops the run (exit 2) and is
+   named: a worker copy holds the package alone, so a test that reads a file
+   outside it fails only there; leave it out with `--tests`.
+6. A mutant that compiles runs in a worker copy with `--reporter json` and timeout
+   `max(2s, factor × the baseline)` (`--timeout-factor`, default 10).
    The runner's verdict decides: a test fails → killed, all pass →
    survived, a test still running at the limit → timeout, which kills.
    A run with no verdict (stuck before any test ran; or killed from outside:
@@ -71,7 +76,7 @@ How a run goes:
    test failing) runs once more in a new copy, then is `noresult`: neither
    killed nor survived. Each run is a process group of its own, killed whole
    when it ends or is given up. The tree you run it in is never edited.
-6. Each result is appended to `.qualidade/mutate/<file>.jsonl`. Interrupted,
+7. Each result is appended to `.qualidade/mutate/<file>.jsonl`. Interrupted,
    the same command resumes. A new run is mutator's differential run: killed
    mutants of unchanged functions stay killed; survivors, mutants with no
    result and changed functions run again (`--mutate-all` to rerun

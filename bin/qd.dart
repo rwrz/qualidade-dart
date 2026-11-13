@@ -19,7 +19,8 @@ qd mutate   mutation testing, one file at a time (mutate4go/mutator)
   --operators dart|go    dart: mutator's C-family set plus ??, ?. and if/if-not
                          go: mutate4go's set exactly (default dart)
   --max-workers N        private copies run in parallel (default ${'min(4, cores/2)'})
-  --timeout-factor N     a mutant may take N × its tests' baseline (default 10)
+  --timeout-factor N     a mutant may take N × the baseline: the file's tests
+                         run together on the code as written (default 10)
   --lines 12,40          only sites on these lines
   --mutate-all           rerun killed mutants of unchanged functions too
   --tests a_test.dart,…  candidate tests instead of every test that imports the file

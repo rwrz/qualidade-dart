@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
@@ -7,7 +8,9 @@ import 'proc.dart';
 /// What a run said through `--reporter json`: the tests still running, the
 /// ones that failed, and the runner's verdict, if it reached one.
 class TestProgress {
-  final String dir;
+  /// The copy the run is in, as the runner prints it: `/var/folders` is a
+  /// link to `/private/var/folders`, and the runner prints the latter.
+  final String _dir;
   final _suites = <int, String>{};
   final _names = <int, String>{};
   final _running = <int>{};
@@ -18,7 +21,7 @@ class TestProgress {
   /// of the engine, which no mutant of Dart code causes.
   bool crashed = false;
 
-  TestProgress(this.dir);
+  TestProgress(String dir) : _dir = Directory(dir).resolveSymbolicLinksSync();
 
   static final _crash = RegExp(r'Shell subprocess (crashed|terminated)');
 
@@ -34,7 +37,8 @@ class TestProgress {
     switch (event['type']) {
       case 'suite':
         final suite = event['suite'] as Map;
-        _suites[suite['id'] as int] = p.relative('${suite['path']}', from: dir);
+        final path = '${suite['path']}';
+        _suites[suite['id'] as int] = p.isWithin(_dir, path) ? p.relative(path, from: _dir) : path;
       case 'testStart':
         final test = event['test'] as Map;
         final id = test['id'] as int;

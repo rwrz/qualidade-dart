@@ -74,7 +74,6 @@ int f(int a) {
       });
       final plus = sites.firstWhere((s) => s.original == '+');
       expect(routing.testsFor(plus), ['test/fast_test.dart', 'test/slow_test.dart']);
-      expect(routing.durationOf(routing.testsFor(plus)), 11000);
     });
 
     test('a site on a line with no record takes the line of the statement that holds it', () {
