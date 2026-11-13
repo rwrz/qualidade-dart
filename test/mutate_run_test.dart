@@ -68,6 +68,8 @@ void main() {
       expect(pkg.attempts('once'), 2);
       expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
       expect(code, 0);
+      // Without --verbose, the test that killed it is not named.
+      expect(pkg.lines, isNot(contains('  test/a_test.dart: a test')));
     });
 
     test('flutter test sent SIGTERM exits 0 without a verdict: no result, not a survivor', () async {
