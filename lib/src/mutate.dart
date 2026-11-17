@@ -51,9 +51,19 @@ String _unitHash(Site s, String source) =>
     sha1.convert(utf8.encode(s.unit?.text ?? source)).toString().substring(0, 16);
 
 Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) async {
-  final root = Project.rootOf(o.files.first);
+  // Tests named from here may be another package's: one that depends on the
+  // file's own by path, as the app's tests run its domain package's rules.
+  final named = o.tests?.where((t) => File(t).existsSync()).firstOrNull;
+  final root = Project.rootOf(named ?? o.files.first);
   final project = Project.at(root);
   final rels = [for (final f in o.files) project.relative(f)];
+  for (final rel in rels) {
+    if (!project.holds(rel)) {
+      throw FormatException('$rel is not in $root nor in a package it reaches by path, so its tests cannot run it');
+    }
+  }
+  final owners = {for (final rel in rels) project.packageOf(rel)};
+  final coverPackages = owners.length == 1 && owners.single == project.name ? null : (owners.toList()..sort());
   final parsed = <String, ParsedFile>{};
   final sites = <String, List<Site>>{};
   for (final rel in rels) {
@@ -68,15 +78,18 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
     return 0;
   }
 
-  final tests = o.tests ?? ({for (final rel in rels) ...project.testsReaching(rel)}.toList()..sort());
+  final tests = o.tests == null
+      ? ({for (final rel in rels) ...project.testsReaching(rel)}.toList()..sort())
+      : [for (final t in o.tests!) File(t).existsSync() ? project.relative(t) : t];
   final workers = await Workers.prepare(project, o.workers);
-  final (routing, failures) = await collectRouting(project, tests, workers, custom: o.testCommand, log: out);
+  final (routing, failures) =
+      await collectRouting(project, tests, workers, custom: o.testCommand, coverPackages: coverPackages, log: out);
   if (failures.isNotEmpty) {
     _failedInCopy(out, project, [for (final f in failures) (f.test, f.tail)]);
     return 2;
   }
 
-  final check = o.compileCheck ? CompileCheck.forRoot(root) : null;
+  final check = o.compileCheck ? CompileCheck.forTrees(project.trees) : null;
   var lock = Future<void>.value();
   Future<bool> breaks(String abs, String mutated) {
     final c = Completer<bool>();
@@ -217,10 +230,11 @@ Future<Duration?> _baseline(
   return null;
 }
 
-/// Tests run in qd's working copies, which hold the package alone.
+/// Tests run in qd's working copies, which hold the package and the
+/// packages it reaches by path, alone.
 void _failedInCopy(void Function(String) out, Project project, List<(String, String)> failures) {
-  out("Baseline failed in qd's working copy, which holds ${project.root} alone: these tests fail there on the "
-      'code as written, so no mutant can be judged by them. A test that reads a file outside the package '
+  out("Baseline failed in qd's working copy, which holds ${project.trees.join(' and ')} alone: these tests fail "
+      'there on the code as written, so no mutant can be judged by them. A test that reads a file outside the package '
       'fails only there; leave it out with --tests.');
   for (final (test, detail) in failures) {
     out('  $test');

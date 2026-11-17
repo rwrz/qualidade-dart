@@ -19,10 +19,12 @@ class CompileCheck {
 
   CompileCheck._(this._overlay, this._collection);
 
-  static CompileCheck forRoot(String root) {
+  /// [trees]: the package and the packages it reaches by path outside it,
+  /// so a file of either can be resolved.
+  static CompileCheck forTrees(List<String> trees) {
     final overlay = OverlayResourceProvider(PhysicalResourceProvider.INSTANCE);
     final collection = AnalysisContextCollection(
-      includedPaths: [p.normalize(p.absolute(root))],
+      includedPaths: [for (final t in trees) p.normalize(p.absolute(t))],
       resourceProvider: overlay,
       sdkPath: _sdkPath(),
     );

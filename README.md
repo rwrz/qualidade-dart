@@ -65,8 +65,9 @@ How a run goes:
 5. Before the first mutant of a file, the baseline: the tests its mutants
    will use run together on the code as written, in a worker copy, as a
    mutant's run goes. A test that fails there stops the run (exit 2) and is
-   named: a worker copy holds the package alone, so a test that reads a file
-   outside it fails only there; leave it out with `--tests`.
+   named: a worker copy holds the package and the packages it reaches by
+   path alone, so a test that reads another file outside them fails only
+   there; leave it out with `--tests`.
 6. A mutant that compiles runs in a worker copy with `--reporter json` and timeout
    `max(2s, factor × the baseline)` (`--timeout-factor`, default 10).
    The runner's verdict decides: a test fails → killed (even when the
@@ -86,6 +87,27 @@ How a run goes:
 
 Exit 0 all killed, 2 baseline failed, 3 a mutant survived, 4 a mutant gave
 no result and none survived.
+
+### A package reached by path
+
+A worker copy holds the package and every package it reaches by path
+(`path:` in its pubspec, and theirs, as `.dart_tool/package_config.json`
+lists them), at the places they hold relative to each other, so pub and the
+imports resolve in the copy as they do in the tree.
+
+```sh
+# menu_engine depends on ../profiles_domain: run from inside it, as usual
+cd frontend/packages/menu_engine && qd mutate lib/engine.dart
+# profiles_domain has no tests of its own; the app runs them: name them
+cd frontend && qd mutate packages/profiles_domain/lib/food_menu_google.dart \
+  --tests test/features/profiles/food_menu_google_test.dart,test/features/profiles/food_menu_test.dart
+```
+
+Tests that `--tests` names from the directory qd runs in pick the package
+whose tests run (else the file's own). The file must lie in that package or
+in one it reaches by path; its coverage is asked for with
+`--coverage-package`, since a runner reports only its own package by default.
+A test's coverage cache follows the files it reaches in those packages too.
 
 ## dry
 

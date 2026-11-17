@@ -155,6 +155,42 @@ void main() {
     });
   });
 
+  group('a package that depends on another by path', () {
+    test('its working copy holds the package it depends on, where pub looks for it', () async {
+      pkg = FakePackage.create(withDep: true);
+      final (code, _) = await pkg.mutate(only: {1, 2});
+      expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
+      expect(pkg.output, contains('Survived: 1'));
+      expect(code, 3);
+    });
+
+    test('a file of the package depended on is mutated under the tests of the one that depends on it, '
+        'named with --tests, and is never edited in place', () async {
+      pkg = FakePackage.create(withDep: true);
+      final dep = File(p.join(pkg.home.path, 'dep/lib/a.dart'));
+      final (code, _) =
+          await pkg.mutate(only: {1, 2}, file: '../dep/lib/a.dart', tests: [p.join(pkg.root, 'test/a_test.dart')]);
+      expect(pkg.output, contains('Mutation run: ../dep/lib/a.dart'));
+      expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
+      expect(pkg.output, contains('Survived: 1'));
+      expect(code, 3);
+      expect(dep.readAsStringSync(), fakeSource);
+    });
+
+    test('a file in no package the tests reach by path is refused before anything runs', () async {
+      pkg = FakePackage.create();
+      final stray = File(p.join(pkg.home.path, 'stray/lib/a.dart'))..createSync(recursive: true);
+      stray.writeAsStringSync(fakeSource);
+      File(p.join(pkg.home.path, 'stray/pubspec.yaml')).writeAsStringSync('name: stray\n');
+      await expectLater(
+          pkg.mutate(line: 2, file: '../stray/lib/a.dart', tests: [p.join(pkg.root, 'test/a_test.dart')]),
+          throwsA(isA<FormatException>()
+              .having((e) => e.message, 'message', contains('../stray/lib/a.dart is not in ${pkg.root}'))));
+      expect(pkg.attempts('fails'), 0);
+      expect(stray.readAsStringSync(), fakeSource);
+    });
+  });
+
   test('qd sent SIGTERM takes with it the runs it started, which are not in its process group', () async {
     pkg = FakePackage.create();
     final qd = await Process.start(Platform.resolvedExecutable, [

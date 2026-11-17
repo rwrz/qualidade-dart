@@ -68,6 +68,58 @@ void main() {
     });
   });
 
+  group('a package the tests reach by path', () {
+    late Directory home;
+    late String app;
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('qd_paths');
+      app = p.join(home.path, 'app');
+      void write(String rel, String text) {
+        final f = File(p.join(home.path, rel));
+        f.parent.createSync(recursive: true);
+        f.writeAsStringSync(text);
+      }
+
+      write('app/pubspec.yaml', 'name: app\ndependencies:\n  rules:\n    path: ../rules\n');
+      // As pub writes it: a path package relative to `.dart_tool/`, a hosted one as a file: URI.
+      write('app/.dart_tool/package_config.json', '''
+{"configVersion": 2, "packages": [
+  {"name": "app", "rootUri": "../", "packageUri": "lib/"},
+  {"name": "rules", "rootUri": "../../rules", "packageUri": "lib/"},
+  {"name": "inner", "rootUri": "../packages/inner", "packageUri": "lib/"},
+  {"name": "path", "rootUri": "file://${home.path}/cache/path-1.9.1", "packageUri": "lib/"}
+]}''');
+      write('rules/pubspec.yaml', 'name: rules\n');
+      write('rules/lib/rules.dart', "import 'src/price.dart';\n");
+      write('rules/lib/src/price.dart', 'int price() => 1;\n');
+      write('app/packages/inner/pubspec.yaml', 'name: inner\n');
+      write('app/packages/inner/lib/inner.dart', '');
+      write('cache/path-1.9.1/lib/path.dart', '');
+      write('app/test/rules_test.dart', "import 'package:rules/rules.dart';\nimport 'package:path/path.dart';\n");
+      write('app/test/inner_test.dart', "import 'package:inner/inner.dart';\n");
+    });
+    tearDown(() => home.deleteSync(recursive: true));
+
+    test('a test reaches the files of a package it imports by path, and its coverage cache follows them', () {
+      final project = Project.at(app);
+      expect(project.testsReaching(p.join(home.path, 'rules/lib/src/price.dart')), ['test/rules_test.dart']);
+      expect(project.testsReaching(p.join(app, 'packages/inner/lib/inner.dart')), ['test/inner_test.dart']);
+      final before = project.closureHash('test/rules_test.dart');
+      File(p.join(home.path, 'rules/lib/src/price.dart')).writeAsStringSync('int price() => 2;\n');
+      expect(Project.at(app).closureHash('test/rules_test.dart'), isNot(before));
+      expect(project.packageOf('../rules/lib/src/price.dart'), 'rules');
+      expect(project.packageOf('lib/a.dart'), 'app');
+    });
+
+    test('a coverage run of a file in another package asks the runner to report that package', () {
+      final project = Project.at(app);
+      expect(testCommand(project, ['test/rules_test.dart'], coveragePath: 'c.lcov', coverPackages: ['rules']), [
+        'dart', 'test', '--coverage-path=c.lcov', '--branch-coverage', '--coverage-package=^(rules)\$', //
+        'test/rules_test.dart',
+      ]);
+    });
+  });
+
   group('routing a site to the tests that cover it', () {
     const source = '''
 int f(int a) {

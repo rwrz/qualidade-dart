@@ -29,10 +29,19 @@ bool failFast() => true;
 /// test file that reads `../outside.txt` fails where that file is missing;
 /// one that says `stuck` sits loading whatever the copy holds; one that says
 /// `alone` fails its coverage run. As `flutter test` does, it says what a
-/// test did in JSON only when asked for `--reporter json`.
+/// test did in JSON only when asked for `--reporter json`. The mutated file
+/// is `$log/source`, from the package; with `$log/needs-dep`, a copy with no
+/// `../dep` fails as `dart test` does when pub cannot find a path package.
 const _fakeScript = r'''#!/bin/sh
 log="$QD_FAKE_LOG"
 cov=""
+# The mutated file, from the package the tests run in.
+src=lib/a.dart
+if [ -e "$log/source" ]; then src=$(cat "$log/source"); fi
+if [ -e "$log/needs-dep" ] && [ ! -e ../dep/pubspec.yaml ]; then
+  echo "Because fake depends on dep from path which doesn't exist (could not find package dep at \"../dep\"), version solving failed."
+  exit 65
+fi
 json=""
 for a in "$@"; do case "$a" in --cov=*) cov="${a#--cov=}" ;; esac; done
 case " $* " in *" --reporter json "*) json=1 ;; esac
@@ -42,15 +51,15 @@ if [ -n "$cov" ]; then
     if [ -n "$json" ]; then echo '{"success":false,"type":"done"}'; else echo '00:01 +0 -1: fails when run alone [E]'; fi
     exit 1
   fi
-  printf 'SF:lib/a.dart\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nend_of_record\n' > "$cov"
+  printf 'SF:%s\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nend_of_record\n' "$src" > "$cov"
   echo '00:01 +1: All tests passed!'
   exit 0
 fi
 if [ -z "$json" ]; then echo '00:01 +1: All tests passed!'; exit 0; fi
-has() { grep -q "$1() => false" lib/a.dart; }
+has() { grep -q "$1() => false" "$src"; }
 say() { printf '%s\n' "$1"; }
 for n in passes fails stall term crash hang once slow failFast; do if has $n; then echo $n >> "$log/attempts"; fi; done
-grep -q '() => false' lib/a.dart || sleep "$(cat "$log/baseline-seconds")"
+grep -q '() => false' "$src" || sleep "$(cat "$log/baseline-seconds")"
 stuck() { (sleep 120 & echo $! >> "$log/pids"); sleep 120 & echo $! >> "$log/pids"; wait; }
 real() {
   say '{"testID":1,"result":"success","hidden":true,"type":"testDone"}'
@@ -112,6 +121,7 @@ class FakePackage {
     bool readsOutside = false,
     bool stuck = false,
     bool failsAlone = false,
+    bool withDep = false,
   }) {
     final home = Directory.systemTemp.createTempSync('qd_fake');
     final root = p.join(home.path, 'pkg');
@@ -129,6 +139,17 @@ class FakePackage {
 
     write('pubspec.yaml', 'name: fake\n');
     write('lib/a.dart', fakeSource);
+    if (withDep) {
+      // `dep` next to the package, as menu_engine's `path: ../profiles_domain`;
+      // the fake fails as pub does when the copy has no `../dep`.
+      write('pubspec.yaml', 'name: fake\ndependencies:\n  dep:\n    path: ../dep\n');
+      write('.dart_tool/package_config.json', '{"configVersion": 2, "packages": ['
+          '{"name": "fake", "rootUri": "../", "packageUri": "lib/"}, '
+          '{"name": "dep", "rootUri": "../../dep", "packageUri": "lib/"}]}');
+      write('../dep/pubspec.yaml', 'name: dep\n');
+      write('../dep/lib/a.dart', fakeSource);
+      File(p.join(log, 'needs-dep')).writeAsStringSync('');
+    }
     write(
         'test/a_test.dart',
         "import 'package:fake/a.dart';\n"
@@ -143,9 +164,15 @@ class FakePackage {
   }
 
   /// `qd mutate lib/a.dart --lines … --max-workers 1`, run as the CLI runs it.
-  Future<(int, Duration)> mutate({int? line, Set<int>? only, bool verbose = false}) async {
+  ///
+  /// [file] is relative to the package; [tests], when given, are named as
+  /// from the directory qd is run in.
+  Future<(int, Duration)> mutate(
+      {int? line, Set<int>? only, bool verbose = false, String file = 'lib/a.dart', List<String>? tests}) async {
+    File(p.join(log, 'source')).writeAsStringSync(file);
     final o = MutateOptions()
-      ..files = [p.join(root, 'lib/a.dart')]
+      ..files = [p.join(root, file)]
+      ..tests = tests
       ..lines = only ?? {line!}
       ..workers = 1
       ..compileCheck = false
