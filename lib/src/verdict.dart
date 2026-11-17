@@ -63,11 +63,14 @@ class TestProgress {
 /// `survived`, `killed`, `timeout` (a test was still running at the limit,
 /// which kills, as in mutator) or `noresult`. Only the runner's own verdict
 /// counts: `flutter test` sent SIGTERM exits 0, and one stuck before any
-/// test ran says nothing about the mutant.
+/// test ran says nothing about the mutant. A test the runner said failed is
+/// a verdict even with no `done`: under `--fail-fast` the flutter tool
+/// crashes right after the first failure ("LiveTest.run() may not be called
+/// for a closed test") and never says `done`.
 String judge(RunResult r, TestProgress progress) {
   if (r.timedOut) return progress.testRunning ? 'timeout' : 'noresult';
   if (progress.crashed) return 'noresult';
   if (progress.success == true && r.exitCode == 0) return 'survived';
-  if (progress.success == false) return 'killed';
+  if (progress.success == false || progress.failed.isNotEmpty) return 'killed';
   return 'noresult';
 }

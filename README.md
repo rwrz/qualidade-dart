@@ -69,8 +69,10 @@ How a run goes:
    outside it fails only there; leave it out with `--tests`.
 6. A mutant that compiles runs in a worker copy with `--reporter json` and timeout
    `max(2s, factor × the baseline)` (`--timeout-factor`, default 10).
-   The runner's verdict decides: a test fails → killed, all pass →
-   survived, a test still running at the limit → timeout, which kills.
+   The runner's verdict decides: a test fails → killed (even when the
+   flutter tool then crashes without its `done`, as `--fail-fast` makes it
+   do), all pass → survived, a test still running at the limit → timeout,
+   which kills.
    A run with no verdict (stuck before any test ran; or killed from outside:
    `flutter test` exits 0 on SIGTERM, and a dead `flutter_tester` is no
    test failing) runs once more in a new copy, then is `noresult`: neither

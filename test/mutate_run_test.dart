@@ -29,6 +29,15 @@ void main() {
       expect(pkg.lines.where((l) => l == '  test/a_test.dart: a test'), hasLength(1));
     });
 
+    test('a test that failed kills the mutant even when the tool then crashes without a verdict, '
+        'as flutter test --fail-fast does', () async {
+      pkg = FakePackage.create();
+      final (code, _) = await pkg.mutate(line: 9);
+      expect(code, 0);
+      expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
+      expect(pkg.attempts('failFast'), 1);
+    });
+
     test('a test still running at the time limit is a timeout, which kills, and is not run again', () async {
       pkg = FakePackage.create();
       final (code, _) = await pkg.mutate(line: 6);

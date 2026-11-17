@@ -15,6 +15,7 @@ bool crash() => true;
 bool hang() => true;
 bool once() => true;
 bool slow() => true;
+bool failFast() => true;
 ''';
 
 /// Stands in for `flutter test`. It acts as the mutant in the copy would
@@ -22,7 +23,9 @@ bool slow() => true;
 /// orphan, as `flutter test` did holding the native-asset locks; `term` is
 /// sent SIGTERM, to which `flutter test` answers exit 0; `crash` loses its
 /// `flutter_tester`; `hang` is a test that never ends; `once` is stuck only
-/// the first time, and fails in a fresh copy; `slow` passes after 3 s. A
+/// the first time, and fails in a fresh copy; `slow` passes after 3 s; `failFast`
+/// has a test fail and then the tool crash before it says `done`, as `flutter
+/// test --fail-fast` does ("LiveTest.run() may not be called for a closed test"). A
 /// test file that reads `../outside.txt` fails where that file is missing;
 /// one that says `stuck` sits loading whatever the copy holds; one that says
 /// `alone` fails its coverage run. As `flutter test` does, it says what a
@@ -39,14 +42,14 @@ if [ -n "$cov" ]; then
     if [ -n "$json" ]; then echo '{"success":false,"type":"done"}'; else echo '00:01 +0 -1: fails when run alone [E]'; fi
     exit 1
   fi
-  printf 'SF:lib/a.dart\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nend_of_record\n' > "$cov"
+  printf 'SF:lib/a.dart\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nend_of_record\n' > "$cov"
   echo '00:01 +1: All tests passed!'
   exit 0
 fi
 if [ -z "$json" ]; then echo '00:01 +1: All tests passed!'; exit 0; fi
 has() { grep -q "$1() => false" lib/a.dart; }
 say() { printf '%s\n' "$1"; }
-for n in passes fails stall term crash hang once slow; do if has $n; then echo $n >> "$log/attempts"; fi; done
+for n in passes fails stall term crash hang once slow failFast; do if has $n; then echo $n >> "$log/attempts"; fi; done
 grep -q '() => false' lib/a.dart || sleep "$(cat "$log/baseline-seconds")"
 stuck() { (sleep 120 & echo $! >> "$log/pids"); sleep 120 & echo $! >> "$log/pids"; wait; }
 real() {
@@ -81,6 +84,13 @@ if has term; then trap 'exit 0' TERM; kill -TERM $$; sleep 5; exit 0; fi
 if has hang; then real 'a test'; sleep 120 & echo $! >> "$log/pids"; wait; fi
 if has crash; then fail 'a test' 'Shell subprocess crashed with SIGTERM (-15).'; fi
 if has fails; then fail 'a test' 'Expected: true'; fi
+if has failFast; then
+  real 'a test'
+  say '{"testID":2,"error":"Expected: true","isFailure":true,"type":"error"}'
+  say '{"testID":2,"result":"failure","hidden":false,"type":"testDone"}'
+  say 'Oops; flutter has exited unexpectedly: "Bad state: LiveTest.run() may not be called for a closed test.".'
+  exit 1
+fi
 if has slow; then sleep 3; fi
 pass
 ''';
