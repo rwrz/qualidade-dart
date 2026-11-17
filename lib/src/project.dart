@@ -57,22 +57,26 @@ class Project {
       if (dir == root) continue;
       final pkg = '${entry['name']}';
       pathPackages[pkg] = dir;
-      _libs[pkg] = relative(p.join(dir, '${entry['packageUri'] ?? 'lib/'}'));
+      _libs[pkg] = relative(p.join(dir, 'lib'));
     }
   }
 
   String relative(String path) => p.posix.joinAll(p.split(p.relative(p.absolute(path), from: root)));
 
-  /// The package whose `lib/` holds [rel].
-  String packageOf(String rel) =>
-      _libs.entries.where((e) => e.key != name && p.posix.isWithin(e.value, rel)).firstOrNull?.key ?? name;
+  /// The packages a coverage run must report when a file of [rels] is not in
+  /// this one, since a runner reports only its own by default; else null.
+  List<String>? coverPackagesFor(List<String> rels) {
+    final owners = {
+      for (final rel in rels) _libs.entries.where((e) => p.posix.isWithin(e.value, rel)).firstOrNull?.key ?? name,
+    };
+    return owners.difference({name}).isEmpty ? null : (owners.toList()..sort());
+  }
 
   /// The directories a working copy needs: the package, and each package it
   /// reaches by path that is not inside it.
   List<String> get trees => [
         root,
-        for (final dir in pathPackages.values)
-          if (!p.isWithin(root, dir) && !pathPackages.values.any((o) => p.isWithin(o, dir))) dir,
+        for (final dir in pathPackages.values) if (!p.isWithin(root, dir)) dir,
       ];
 
   /// Whether [rel] lies in the package or in one it reaches by path.

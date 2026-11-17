@@ -171,10 +171,24 @@ void main() {
       final (code, _) =
           await pkg.mutate(only: {1, 2}, file: '../dep/lib/a.dart', tests: [p.join(pkg.root, 'test/a_test.dart')]);
       expect(pkg.output, contains('Mutation run: ../dep/lib/a.dart'));
+      // The test is named from its package, as it runs in the copy.
+      expect(pkg.lines, contains(matches(RegExp(r'^  \[1/1\] \S+s test/a_test\.dart$'))));
       expect(pkg.output, contains('Killed: 1 (by a test: 1, does not compile: 0, timeout: 0)'));
       expect(pkg.output, contains('Survived: 1'));
       expect(code, 3);
       expect(dep.readAsStringSync(), fakeSource);
+    });
+
+    test('a coverage run is reused while the test command is the same, and taken again when it changes', () async {
+      pkg = FakePackage.create();
+      await pkg.mutate(line: 2);
+      expect(pkg.lines.first, contains('0 cached, collecting 1'));
+      pkg.lines.clear();
+      await pkg.mutate(line: 2);
+      expect(pkg.lines.first, contains('1 cached, collecting 0'));
+      pkg.lines.clear();
+      await pkg.mutate(line: 2, extra: ' --other');
+      expect(pkg.lines.first, contains('0 cached, collecting 1'));
     });
 
     test('a file in no package the tests reach by path is refused before anything runs', () async {

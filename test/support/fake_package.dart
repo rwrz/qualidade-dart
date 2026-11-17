@@ -166,9 +166,15 @@ class FakePackage {
   /// `qd mutate lib/a.dart --lines … --max-workers 1`, run as the CLI runs it.
   ///
   /// [file] is relative to the package; [tests], when given, are named as
-  /// from the directory qd is run in.
+  /// from the directory qd is run in; [extra] goes at the end of the test
+  /// command.
   Future<(int, Duration)> mutate(
-      {int? line, Set<int>? only, bool verbose = false, String file = 'lib/a.dart', List<String>? tests}) async {
+      {int? line,
+      Set<int>? only,
+      bool verbose = false,
+      String file = 'lib/a.dart',
+      List<String>? tests,
+      String extra = ''}) async {
     File(p.join(log, 'source')).writeAsStringSync(file);
     final o = MutateOptions()
       ..files = [p.join(root, file)]
@@ -177,7 +183,7 @@ class FakePackage {
       ..workers = 1
       ..compileCheck = false
       ..verbose = verbose
-      ..testCommand = '$script --cov={coverage}';
+      ..testCommand = '$script --cov={coverage}$extra';
     final watch = Stopwatch()..start();
     final code = await runMutate(o, out: lines.add);
     return (code, watch.elapsed);

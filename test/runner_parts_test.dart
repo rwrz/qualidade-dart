@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:qualidade_dart/src/journal.dart';
 import 'package:qualidade_dart/src/lcov.dart';
+import 'package:qualidade_dart/src/proc.dart';
 import 'package:qualidade_dart/src/project.dart';
 import 'package:qualidade_dart/src/routing.dart';
 import 'package:qualidade_dart/src/sites.dart';
 import 'package:qualidade_dart/src/units.dart';
+import 'package:qualidade_dart/src/verdict.dart';
 import 'package:qualidade_dart/src/workers.dart';
 import 'package:test/test.dart';
 
@@ -107,17 +109,47 @@ void main() {
       final before = project.closureHash('test/rules_test.dart');
       File(p.join(home.path, 'rules/lib/src/price.dart')).writeAsStringSync('int price() => 2;\n');
       expect(Project.at(app).closureHash('test/rules_test.dart'), isNot(before));
-      expect(project.packageOf('../rules/lib/src/price.dart'), 'rules');
-      expect(project.packageOf('lib/a.dart'), 'app');
     });
 
     test('a coverage run of a file in another package asks the runner to report that package', () {
       final project = Project.at(app);
+      expect(project.coverPackagesFor(['lib/a.dart']), isNull);
+      expect(project.coverPackagesFor(['bin/tool.dart']), isNull);
+      expect(project.coverPackagesFor(['../rules/lib/src/price.dart']), ['rules']);
+      expect(project.coverPackagesFor(['packages/inner/lib/inner.dart', 'lib/a.dart']), ['app', 'inner']);
       expect(testCommand(project, ['test/rules_test.dart'], coveragePath: 'c.lcov', coverPackages: ['rules']), [
         'dart', 'test', '--coverage-path=c.lcov', '--branch-coverage', '--coverage-package=^(rules)\$', //
         'test/rules_test.dart',
       ]);
     });
+
+    test('each working copy holds its own copy of a package reached by path outside the package', () async {
+      final project = Project.at(app);
+      expect(project.trees, [app, p.join(home.path, 'rules')]);
+      final workers = await Workers.prepare(project, 2);
+      addTearDown(() => Directory(Workers.homeFor(app)).deleteSync(recursive: true));
+      expect(workers.dirs, hasLength(2));
+      File price(String dir) => File(p.join(dir, '../rules/lib/src/price.dart'));
+      price(workers.dirs[0]).writeAsStringSync('int price() => 3;\n');
+      expect(price(workers.dirs[1]).readAsStringSync(), 'int price() => 1;\n');
+      expect(price(app).readAsStringSync(), 'int price() => 1;\n');
+      expect(File(p.join(workers.dirs[1], 'packages/inner/lib/inner.dart')).existsSync(), isTrue);
+    });
+  });
+
+  test('a run that said all passed but exited non-zero is no verdict; one that said a test failed is killed', () {
+    TestProgress said(List<String> events) {
+      final progress = TestProgress(Directory.systemTemp.path);
+      events.forEach(progress.add);
+      return progress;
+    }
+
+    const start = '{"test":{"id":2,"name":"t","suiteID":0,"groupIDs":[1]},"type":"testStart"}';
+    final passed = said([start, '{"testID":2,"result":"success","type":"testDone"}', '{"success":true,"type":"done"}']);
+    expect(judge(RunResult(1, Duration.zero, '', []), passed), 'noresult');
+    expect(judge(RunResult(0, Duration.zero, '', []), passed), 'survived');
+    final failed = said([start, '{"testID":2,"result":"failure","type":"testDone"}']);
+    expect(judge(RunResult(1, Duration.zero, '', []), failed), 'killed');
   });
 
   group('routing a site to the tests that cover it', () {

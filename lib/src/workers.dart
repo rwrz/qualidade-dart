@@ -21,7 +21,7 @@ class Workers {
   /// and `package_config.json` name them by relative path.
   final List<String> _lanes;
 
-  Workers(this.dirs, [List<String>? lanes]) : _lanes = lanes ?? dirs;
+  Workers(this.dirs, [this._lanes = const []]);
 
   static int defaultCount() => math.max(1, math.min(4, Platform.numberOfProcessors ~/ 2));
 

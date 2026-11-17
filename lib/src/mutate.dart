@@ -62,8 +62,7 @@ Future<int> runMutate(MutateOptions o, {void Function(String) out = print}) asyn
       throw FormatException('$rel is not in $root nor in a package it reaches by path, so its tests cannot run it');
     }
   }
-  final owners = {for (final rel in rels) project.packageOf(rel)};
-  final coverPackages = owners.length == 1 && owners.single == project.name ? null : (owners.toList()..sort());
+  final coverPackages = project.coverPackagesFor(rels);
   final parsed = <String, ParsedFile>{};
   final sites = <String, List<Site>>{};
   for (final rel in rels) {
